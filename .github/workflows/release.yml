@@ -52,6 +52,14 @@ jobs:
           uv sync
           uv run pytest -q
 
+      # The Liquid Glass icon (desktop/build/AppIcon.icon) compiles only with Xcode 26's
+      # actool. Use the newest Xcode 26 the runner has; without one the app keeps the flat icon.
+      - name: Select Xcode 26
+        run: |
+          xcode="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+
       - name: Build the app
         run: ./scripts/package.sh
 
