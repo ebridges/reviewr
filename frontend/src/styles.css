@@ -477,6 +477,10 @@ textarea.input { resize: vertical; }
 .pr-body { flex: 1 1 auto; display: flex; align-items: stretch; min-height: 0; }
 .pr-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; padding-bottom: 72px; }
 .step-bar { min-height: 56px; flex: none; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 0 24px; background: var(--surface); border-bottom: 1px solid var(--border); }
+/* Triage-style pages: the queue runs to the bottom of the window; the room the Next
+   button needs is inside the page instead of under it. */
+.pr-main > .triage { margin-bottom: -72px; }
+.pr-main > .triage > .triage-main { padding-bottom: 92px; }
 .pr-body.ws-open .next-step { right: calc(360px + 24px); }
 
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--fg-muted); cursor: pointer; }
