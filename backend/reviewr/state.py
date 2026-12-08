@@ -97,6 +97,7 @@ class WorkItem(BaseModel):
 class ReviewState(BaseModel):
     suggestions: dict[str, Suggestion] = Field(default_factory=dict)
     suggested_for: str | None = Field(None, description="Hash of the threads suggestions cover")
+    suggested_at: datetime | None = None
     decisions: dict[str, ThreadDecision] = Field(default_factory=dict)
     plan: list[WorkItem] = Field(default_factory=list)
     jira_issues: list[JiraIssue] = Field(default_factory=list)

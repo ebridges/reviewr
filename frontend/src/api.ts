@@ -133,6 +133,7 @@ export interface EnvStatus {
 
 export interface ReviewState {
   suggestions: Record<string, Suggestion>;
+  suggested_at: string | null;
   decisions: Record<string, ThreadDecision>;
   plan: WorkItem[];
   jira_issues: JiraIssue[];

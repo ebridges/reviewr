@@ -666,3 +666,13 @@ a.tcard:hover { text-decoration: none; border-color: var(--accent-soft-border); 
 .chain { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--fg-muted); }
 .chain-chip { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 13px; background: var(--surface-2); border: 1px solid var(--border); color: var(--fg); }
 .chain .arrow { color: var(--dot-idle); }
+
+/* Overview */
+.overview-card { display: flex; flex-direction: column; gap: 20px; padding: 24px; }
+.overview-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.overview-title { display: flex; flex-direction: column; gap: 4px; }
+.overview-title h2 { margin: 0; font-size: 20px; line-height: 1.25; font-weight: 650; letter-spacing: -0.01em; }
+.overview-title p { margin: 0; }
+.cat-list { display: flex; flex-direction: column; gap: 12px; }
+.decided-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg); }
+.decided-chip .dec-key { width: 18px; height: 18px; font-size: 10.5px; }

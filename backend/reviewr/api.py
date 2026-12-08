@@ -185,7 +185,7 @@ def post_suggest(owner: str, repo: str, number: int, force: bool = False) -> Rev
     suggestions = _llm(suggest, pr, _traces(pr), load_config().llm)
 
     def save(s: ReviewState) -> None:
-        s.suggestions, s.suggested_for = suggestions, h
+        s.suggestions, s.suggested_for, s.suggested_at = suggestions, h, datetime.now(UTC)
 
     return store().update_state(ref, save)
 
