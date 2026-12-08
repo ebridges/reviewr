@@ -113,3 +113,39 @@ def test_setup_uses_an_existing_clone_and_checks_out_the_branch(tmp_path: Path):
     assert _git(clone, "branch", "--show-current") == "main"  # your checkout is left alone
     assert "feature" in _git(clone, "worktree", "list")  # the PR branch got a worktree
     assert workspace.load(cfg, "acme/app").status == "done"
+
+
+# The PR's pages without a clone
+
+def test_pages_work_without_a_clone_and_clone_actions_say_to_set_up(tmp_path: Path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from reviewr import api
+
+    save_config(Config(workspace_dir=tmp_path / "Projects", data_dir=tmp_path / "data"))
+    api.store.cache_clear()
+    pr = PullRequest(ref=PRRef(owner="acme", repo="app", number=7), node_id="n", title="t", url="u", author="a",
+                     base_ref="main", head_ref="feature", base_oid="a" * 40, head_oid="b" * 40, threads=[], reviews=[],
+                     issue_comments=[], fetched_at=datetime.now(UTC))
+    monkeypatch.setattr(api, "_load_pr", lambda ref, refresh=False: pr)
+    client = TestClient(api.app)
+    base = "/api/prs/acme/app/7"
+    try:
+        # GitHub-backed views and the drawer's reads work.
+        assert client.get(base).status_code == 200
+        assert client.get(base + "/setup").json()["needed"]
+        assert client.get(base + "/work").json() == {
+            "path": None, "branch": "feature", "expected_branch": "feature", "created_by_reviewr": False}
+        assert client.get(base + "/envs").json() == []
+        assert client.get(base + "/merge").json()["session"] is None
+        assert client.get(base + "/ci").json()["session"] is None
+        assert client.get(base + "/submission").status_code == 200
+        # Actions that need the clone answer 409 with what to do.
+        for method, path in [("post", "/work/checkout"), ("get", "/work/diff"), ("get", "/merge/preview"),
+                             ("get", "/merge/remote"), ("post", "/open"), ("post", "/plan/draft-all"),
+                             ("post", "/envs/install"), ("get", "/threads/T1/trace")]:
+            r = getattr(client, method)(base + path, **({"json": {}} if path == "/open" else {}))
+            assert r.status_code == 409, (path, r.text)
+            assert r.json()["detail"] == api.NO_CLONE
+    finally:
+        api.store.cache_clear()

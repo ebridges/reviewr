@@ -42,6 +42,12 @@ class EnvStatus(BaseModel):
     status: Literal["ready", "missing", "installing", "failed"]
     path: str
     log_tail: str = ""
+    # Another PR has used this same install (same lockfiles), so it was reused rather
+    # than installed for this one. Only known for PRs recorded in USERS_FILE.
+    shared: bool = False
+
+
+USERS_FILE = ".reviewr-users"  # the PRs ("owner/repo#123") that have used an install, one per line
 
 
 _locks: dict[str, threading.Lock] = {}
@@ -90,7 +96,23 @@ def process_env(repo: RepoConfig) -> dict[str, str]:
     return env
 
 
-def status(cfg: Config, slug: str, read: Reader) -> list[EnvStatus]:
+def _users(d: Path) -> set[str]:
+    f = d / USERS_FILE
+    try:
+        return {line.strip() for line in f.read_text().splitlines() if line.strip()}
+    except OSError:
+        return set()
+
+
+def _record_user(d: Path, user: str | None) -> None:
+    if user and user not in _users(d):
+        with (d / USERS_FILE).open("a") as f:
+            f.write(user + "\n")
+
+
+def status(cfg: Config, slug: str, read: Reader, user: str | None = None) -> list[EnvStatus]:
+    """Each env's install state for these lockfiles. With `user` (the PR asking), ready
+    installs say whether another PR has used them too."""
     repo = cfg.repos[slug]
     out = []
     for env in repo.envs:
@@ -106,7 +128,8 @@ def status(cfg: Config, slug: str, read: Reader) -> list[EnvStatus]:
             st = "missing"
         log = (d / ".reviewr-install.log")
         tail = log.read_text(errors="replace")[-3000:] if log.exists() and st != "ready" else ""
-        out.append(EnvStatus(name=env.name, key=key, status=st, path=str(d), log_tail=tail))
+        shared = st == "ready" and user is not None and bool(_users(d) - {user})
+        out.append(EnvStatus(name=env.name, key=key, status=st, path=str(d), log_tail=tail, shared=shared))
     return out
 
 
@@ -141,12 +164,15 @@ def _clone_tree(src: Path, dst: Path) -> None:
         shutil.copytree(src, dst, symlinks=True)
 
 
-def ensure(cfg: Config, slug: str, env: EnvConfig, read: Reader) -> Path:
+def ensure(cfg: Config, slug: str, env: EnvConfig, read: Reader, user: str | None = None) -> Path:
     """Install `env` for these lockfiles if it isn't already. Blocks while installing.
 
     When the env has `seed` paths and an earlier install exists, the new one starts as a
     copy-on-write clone of it and runs `install_seeded`, which only applies the
     differences, instead of installing everything from scratch.
+
+    `user` (the PR asking, e.g. "owner/repo#123") is recorded on the install, so status
+    can tell when PRs with the same lockfiles share it.
     """
     repo = cfg.repos[slug]
     key = env_key(env, read)
@@ -154,6 +180,7 @@ def ensure(cfg: Config, slug: str, env: EnvConfig, read: Reader) -> Path:
     with _lock(d):
         if (d / ".reviewr-ready").exists():
             _touch_used(d)
+            _record_user(d, user)
             return d
         if d.exists():
             shutil.rmtree(d)  # a half-finished or failed install
@@ -190,6 +217,7 @@ def ensure(cfg: Config, slug: str, env: EnvConfig, read: Reader) -> Path:
                     raise EnvError(f"Installing {env.name} failed (exit {proc.returncode}). See {log_path}")
         (d / ".reviewr-ready").touch()
         _touch_used(d)
+        _record_user(d, user)
         return d
 
 

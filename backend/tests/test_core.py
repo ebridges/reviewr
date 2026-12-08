@@ -234,6 +234,25 @@ def test_env_installs_from_branch_lockfiles_and_links(tmp_path: Path):
     assert second.key != first.key and second.status == "missing"
 
 
+def test_env_shared_when_another_pr_used_the_same_install(tmp_path: Path):
+    from reviewr import envs
+    from reviewr.config import Config, EnvConfig, RepoConfig
+
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    (wt / "lock").write_text("v1")
+    env = EnvConfig(name="js", files=["lock"], install=[["mkdir", "mods"]], provides={"node_modules": "mods"})
+    cfg = Config(repos={"o/r": RepoConfig(path=tmp_path, envs=[env])}, data_dir=tmp_path / "data")
+    read = envs.worktree_reader(wt)
+
+    envs.ensure(cfg, "o/r", env, read, "o/r#1")
+    assert envs.status(cfg, "o/r", read, "o/r#1")[0].shared is False  # only its own PR so far
+    envs.ensure(cfg, "o/r", env, read, "o/r#2")  # same lockfiles: reused, not reinstalled
+    assert envs.status(cfg, "o/r", read, "o/r#1")[0].shared is True
+    assert envs.status(cfg, "o/r", read, "o/r#2")[0].shared is True
+    assert envs.status(cfg, "o/r", read)[0].shared is False  # no PR given: unknown, so not claimed
+
+
 def test_seeded_install_clones_previous_env(tmp_path: Path):
     from reviewr import envs
     from reviewr.config import Config, EnvConfig, RepoConfig

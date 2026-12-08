@@ -290,7 +290,7 @@ class Runner:
         sid = f"install:{env.name}"
         self.set(sid, "running")
         try:
-            d = envs.ensure(cfg, self.slug, env, read)
+            d = envs.ensure(cfg, self.slug, env, read, self.pr.ref.key)
         except envs.EnvError as e:
             st = next((x for x in envs.status(cfg, self.slug, read) if x.name == env.name), None)
             self.set(sid, "failed", str(e), st.log_tail if st else "")
