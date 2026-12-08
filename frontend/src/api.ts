@@ -417,6 +417,10 @@ export const api = {
   draftReplies: (r: PRRef, threadIds?: string[]) =>
     call<ReviewState>(`${base(r)}/replies/draft`, send("POST", { thread_ids: threadIds ?? null })),
   plan: (r: PRRef) => call<ReviewState>(`${base(r)}/plan`, send("POST")),
+  /** The work items in this order: the order they're committed in. */
+  planOrder: (r: PRRef, ids: number[]) => call<ReviewState>(`${base(r)}/plan/order`, send("PUT", { ids })),
+  /** Merges work items into the first of them: one commit. */
+  planMerge: (r: PRRef, ids: number[], title?: string) => call<ReviewState>(`${base(r)}/plan/merge`, send("POST", { ids, title })),
   itemPrompt: (r: PRRef, id: number) => call<{ prompt: string; default: string; edited: boolean }>(`${base(r)}/plan/${id}/prompt`),
   patchItem: (r: PRRef, id: number, patch: { mode?: string; title?: string; instruction?: string; prompt?: string; reset_prompt?: boolean }) =>
     call<ReviewState>(`${base(r)}/plan/${id}`, send("PATCH", patch)),

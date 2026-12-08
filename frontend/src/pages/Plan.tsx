@@ -1,10 +1,15 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type DragEvent, type KeyboardEvent } from "react";
 import type { PRContext } from "../App";
-import { Spinner } from "../components/Spinner";
 import { BrandIcon } from "../components/Brand";
-import { api, type Decision, type WorkItem } from "../api";
-import { decisionLabel, prHref, threadTitle, useAIName, where } from "../lib";
+import { Markdown } from "../components/Markdown";
+import {
+  ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CommitIcon, CopyIcon, CheckIcon, GripIcon, MergeIcon, PersonIcon, PlayIcon,
+  SparkleIcon,
+} from "../components/Icons";
+import { DecisionKey, PathChip, SegmentBar, StatusDots, decisionSegments, itemProgress, threadLine } from "../components/Visual";
+import { api, type Decision, type PullRequest, type ReviewState, type Thread, type WorkItem } from "../api";
+import { excerpt, plural, prHref, threadTitle, useAIName, usePathPrefix } from "../lib";
 
 export const STATUS_LABEL: Record<WorkItem["status"], string> = {
   pending: "Not started",
@@ -20,183 +25,368 @@ export function itemStatus(w: WorkItem) {
   return STATUS_LABEL[w.status];
 }
 
-// What happens to threads with each decision, in the order the summary lists them.
-const OUTCOME: { key: Decision; text: string }[] = [
-  { key: "fix", text: "Grouped into work items below; each becomes one commit, and the reply links it." },
-  { key: "already_done", text: "Reply points at the change that addressed it; the thread is resolved." },
-  { key: "reply", text: "Answered in a reply, written in Respond." },
-  { key: "push_back", text: "A reply explains why the code stays; written in Respond." },
-  { key: "defer", text: "A reply says it's handled separately; file it in Jira below." },
-  { key: "no_action", text: "Nothing is posted; the thread is left as it is." },
-];
+/** Work items shown before "Show N more". */
+const SHOW_ITEMS = 10;
 
 export function Plan({ ctx }: { ctx: PRContext }) {
   const { pr, state } = ctx.data!;
   const open = pr.threads.filter((t) => !t.is_resolved);
-  const undecided = open.filter((t) => !state.decisions[t.id]).length;
   const counts = new Map<Decision, number>();
   for (const t of open) {
     const d = state.decisions[t.id];
     if (d) counts.set(d.decision, (counts.get(d.decision) ?? 0) + 1);
   }
   const fixes = counts.get("fix") ?? 0;
+  const undecided = open.filter((t) => !state.decisions[t.id]).length;
   const toPost = [...counts.entries()].filter(([k]) => k !== "no_action").reduce((a, [, n]) => a + n, 0);
+  const deferred = counts.get("defer") ?? 0;
 
   return (
-    <main className="page narrow">
-      <div className="page-head">
-        <div className="grow">
-          <h1>{undecided ? `${undecided} thread${undecided === 1 ? "" : "s"} still undecided` : fixes ? `${fixes} thread${fixes === 1 ? "" : "s"} to fix` : "Nothing to fix"}</h1>
-          <p className="muted">What triage decided, and what happens next for each group.</p>
+    <main className="page wide">
+      <div className="plan-layout">
+        <div className="plan-main">
+          {fixes > 0 ? (
+            <WorkPlan ctx={ctx} fixes={fixes} />
+          ) : (
+            <>
+              <h1 className="plan-title">Work plan</h1>
+              <section className="card empty-next">
+                {undecided > 0 ? (
+                  <p><strong>No threads marked Fix yet.</strong> <a href={prHref(pr.ref, "triage")}>Finish triage</a> to plan the fixes.</p>
+                ) : toPost > 0 ? (
+                  <p><strong>Nothing to fix.</strong> The rest happens in Respond, where you review the replies and post them.</p>
+                ) : counts.size > 0 ? (
+                  <p><strong>Nothing to fix or post on this PR.</strong> Every thread is No action, so there's nothing left to do here.</p>
+                ) : (
+                  <p className="muted">No decisions yet.</p>
+                )}
+              </section>
+            </>
+          )}
         </div>
+        <aside className="plan-side">
+          <FromTriage ctx={ctx} counts={counts} undecided={undecided} total={open.length} />
+          {(deferred > 0 || state.jira_issues.length > 0) && <FollowUpIssue ctx={ctx} />}
+        </aside>
       </div>
-
-      {undecided > 0 && (
-        <div className="banner">
-          {undecided} open thread{undecided === 1 ? " has" : "s have"} no decision yet. <a href={prHref(pr.ref, "triage")}>Finish triage</a>, or plan with what's decided.
-        </div>
-      )}
-
-      <section className="card">
-        <h2>What triage decided</h2>
-        {counts.size === 0 && <p className="muted small">No decisions yet.</p>}
-        {OUTCOME.filter((o) => counts.get(o.key)).map((o) => (
-          <div key={o.key} className="bucket">
-            <div className="bucket-n sm">{counts.get(o.key)}</div>
-            <div className="grow">
-              <div className="strong small">{decisionLabel(o.key)}</div>
-              <div className="muted small">{o.text}</div>
-              {o.key === "defer" && <JiraSection ctx={ctx} />}
-            </div>
-            {o.key === "fix" && <RegroupButton ctx={ctx} />}
-          </div>
-        ))}
-      </section>
-
-      {fixes > 0 ? (
-        <WorkItems ctx={ctx} fixes={fixes} />
-      ) : (
-        !undecided && counts.size > 0 && (
-          <section className="card empty-next">
-            {toPost > 0 ? (
-              <>
-                <p><strong>Nothing to fix.</strong> The rest happens in Respond, where you review the replies and post them.</p>
-              </>
-            ) : (
-              <>
-                <p><strong>Nothing to fix or post on this PR.</strong> Every thread is No action, so there's nothing left to do here.</p>
-              </>
-            )}
-          </section>
-        )
-      )}
     </main>
   );
 }
 
-/** Regrouping replaces the work items, so it's offered only before any of them is started. */
-function RegroupButton({ ctx }: { ctx: PRContext }) {
+/** How the plan changed after "Propose a regrouping": item ids whose threads came from
+ *  more than one earlier item, and the counts. */
+function compareGrouping(before: WorkItem[], after: WorkItem[]) {
+  const key = (w: WorkItem) => [...w.thread_ids].sort().join(",");
+  const same = before.length === after.length && new Set(before.map(key)).size === new Set([...before, ...after].map(key)).size;
+  const owner = new Map<string, number>();
+  for (const w of before) for (const t of w.thread_ids) owner.set(t, w.id);
+  const merged = after.filter((w) => new Set(w.thread_ids.map((t) => owner.get(t))).size > 1).map((w) => w.id);
+  return { same, merged, from: before.length, to: after.length };
+}
+
+function WorkPlan({ ctx, fixes }: { ctx: PRContext; fixes: number }) {
   const { pr, state } = ctx.data!;
-  const plan = useMutation({ mutationFn: () => api.plan(pr.ref), onSuccess: ctx.setState });
-  if (!state.plan.length || state.plan.some((w) => w.status !== "pending")) return null;
+  const aiName = useAIName();
+  const prefix = usePathPrefix(pr.threads);
+  const items = state.plan;
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  const [merged, setMerged] = useState<Set<number>>(new Set());
+  const [result, setResult] = useState<string>();
+  const [showAll, setShowAll] = useState(false);
+  const [dragId, setDragId] = useState<number | null>(null);
+  const [dropId, setDropId] = useState<number | null>(null);
+  const [error, setError] = useState<string>();
+
+  const group = useMutation({
+    mutationFn: () => api.plan(pr.ref),
+    onSuccess: (st) => {
+      const c = compareGrouping(items, st.plan);
+      ctx.setState(st);
+      setSelected(new Set());
+      if (!items.length) return;
+      setMerged(new Set(c.merged));
+      setResult(c.same ? `No better grouping found, kept ${plural(c.to, "item")}.` : `${c.from} → ${c.to} work items.${c.merged.length ? " The merged items are marked below." : ""}`);
+    },
+  });
+  const draftAll = useMutation({ mutationFn: () => api.draftAll(pr.ref), onSuccess: ctx.setState });
+
+  const run = async (fn: () => Promise<ReviewState>) => {
+    setError(undefined);
+    try { ctx.setState(await fn()); } catch (e) { setError((e as Error).message); }
+  };
+  const setMode = (ids: number[], mode: "agent" | "me") =>
+    run(async () => {
+      let st = state;
+      for (const id of ids) st = await api.patchItem(pr.ref, id, { mode });
+      return st;
+    });
+  const mergeSelected = () => {
+    const ids = items.filter((w) => selected.has(w.id)).map((w) => w.id);
+    if (!confirm(`Merge ${ids.length} work items into one? They become one commit, titled “${items.find((w) => w.id === ids[0])?.title}”.`)) return;
+    run(async () => {
+      const st = await api.planMerge(pr.ref, ids);
+      setMerged(new Set([...merged, ids[0]]));
+      setSelected(new Set());
+      return st;
+    });
+  };
+  const move = (id: number, to: number) => {
+    const order = items.map((w) => w.id).filter((x) => x !== id);
+    order.splice(Math.max(0, Math.min(order.length, to)), 0, id);
+    if (order.every((x, i) => x === items[i].id)) return;
+    // Show the new order right away; the server's copy replaces it.
+    ctx.setState({ ...state, plan: order.map((x) => items.find((w) => w.id === x)!) });
+    run(() => api.planOrder(pr.ref, order));
+  };
+
+  const started = items.some((w) => w.status !== "pending");
+  const agentItems = items.filter((w) => w.mode === "agent" && w.status !== "committed");
+  const meItems = items.filter((w) => w.mode === "me" && w.status !== "committed");
+  const toDraft = items.filter((w) => w.mode === "agent" && (w.status === "pending" || w.status === "failed")).length;
+  const sel = items.filter((w) => selected.has(w.id));
+  const canMerge = sel.length > 1 && sel.every((w) => w.status === "pending" || w.status === "failed");
+  const allSelected = items.length > 0 && sel.length === items.length;
+  const shown = showAll ? items : items.slice(0, SHOW_ITEMS);
+
   return (
-    <div className="stack-tight">
-      <button className="btn sm" onClick={() => plan.mutate()} disabled={plan.isPending} title="Ask again how to group the fixes into work items">
-        {plan.isPending ? "Grouping…" : "Regroup"}
-      </button>
-      {plan.error && <span className="error tiny">{(plan.error as Error).message}</span>}
+    <>
+      <div className="plan-head">
+        <div className="plan-head-text">
+          <h1 className="plan-title">Work plan</h1>
+          <div className="chain" aria-label={`${plural(fixes, "Fix thread")} grouped into ${plural(items.length, "work item")}, one commit each`}>
+            <span className="chain-chip dec-fix fix-chip"><DecisionKey decision="fix" look="suggested" className="xs" />{plural(fixes, "thread")}</span>
+            <ArrowRightIcon className="arrow" />
+            <span className="chain-chip strong">{plural(items.length, "work item")}</span>
+            <ArrowRightIcon className="arrow" />
+            <span className="chain-chip"><CommitIcon />{plural(items.length, "commit")}</span>
+          </div>
+        </div>
+        {items.length > 0 && !started && (
+          <button className="btn" onClick={() => { setResult(undefined); group.mutate(); }} disabled={group.isPending}
+            title={`${aiName} groups the Fix threads into work items again, merging or splitting them. It replaces the current items; only possible before any item is started.`}>
+            <SparkleIcon className="accent-icon" />{group.isPending ? "Regrouping…" : "Propose a regrouping"}
+          </button>
+        )}
+      </div>
+
+      {/* TODO(regroup proposal): show the proposed merges and splits here (before → after,
+          with why) and change the plan only on Apply / Keep current. Needs a backend that
+          returns a proposal without saving it; today regrouping saves at once. */}
+      {result && <p role="status" className="result-line">{result}</p>}
+      {(group.error || draftAll.error || error) && (
+        <div className="banner error">{((group.error || draftAll.error) as Error | null)?.message ?? error}</div>
+      )}
+
+      {!items.length ? (
+        <section className="card empty-next">
+          <p className="muted">{aiName} groups the fixes so that each work item is one coherent commit. Agent items are drafted in their own worktree; nothing is pushed until Respond.</p>
+          <button className="btn primary" onClick={() => group.mutate()} disabled={group.isPending}>
+            {group.isPending ? "Grouping…" : `Group ${plural(fixes, "fix", "fixes")} into work items`}
+          </button>
+        </section>
+      ) : (
+        <section className="panel work-items" aria-label="Work items" id="work-items">
+          <div className="wi-toolbar">
+            <label className="wi-select-all">
+              <input type="checkbox" checked={allSelected} onChange={() => setSelected(allSelected ? new Set() : new Set(items.map((w) => w.id)))} />
+              {sel.length ? `${sel.length} selected` : "Select all"}
+            </label>
+            {sel.length > 0 && (
+              <div className="row-wrap tight-6">
+                <button className="btn sm" onClick={() => { setMode(sel.map((w) => w.id), "agent"); setSelected(new Set()); }}>
+                  <SparkleIcon className="accent-icon" />Agent drafts
+                </button>
+                <button className="btn sm" onClick={() => { setMode(sel.map((w) => w.id), "me"); setSelected(new Set()); }}>
+                  <PersonIcon size={14} />I'll do these
+                </button>
+                <button className="btn sm" onClick={mergeSelected} disabled={!canMerge}
+                  title={canMerge ? "Merge into one work item: one commit" : "Choose two or more items that haven't been drafted or committed"}>
+                  <MergeIcon />Merge into one
+                </button>
+              </div>
+            )}
+            <span className="spacer" />
+            <span className="wi-owners" aria-label={`${plural(agentItems.length, "item")} for the agent, ${meItems.length} for you`}>
+              <span><SparkleIcon size={13} className="accent-icon" /><b>{agentItems.length}</b></span>
+              <span><PersonIcon /><b>{meItems.length}</b></span>
+            </span>
+            <button className="btn primary sm" onClick={() => draftAll.mutate()} disabled={!toDraft || draftAll.isPending}>
+              <PlayIcon />Start {plural(toDraft, "agent draft")}
+            </button>
+          </div>
+          <div className="wi-cols" aria-hidden="true">
+            <span /><span /><span>Work item · commit order (drag to reorder)</span><span className="wi-who-col">Who does it</span>
+          </div>
+          {shown.map((w, i) => (
+            <WorkItemRow key={w.id} ctx={ctx} item={w} index={i} prefix={prefix}
+              selected={selected.has(w.id)} onSelect={(on) => {
+                const next = new Set(selected);
+                if (on) next.add(w.id); else next.delete(w.id);
+                setSelected(next);
+              }}
+              expanded={expanded.has(w.id)} onExpand={() => {
+                const next = new Set(expanded);
+                if (next.has(w.id)) next.delete(w.id); else next.add(w.id);
+                setExpanded(next);
+              }}
+              merged={merged.has(w.id)} onMode={(m) => setMode([w.id], m)}
+              onMove={(to) => move(w.id, to)} dragging={dragId === w.id} dropTarget={dropId === w.id && dragId !== w.id}
+              drag={{
+                onStart: () => setDragId(w.id),
+                onEnd: () => { setDragId(null); setDropId(null); },
+                onOver: () => setDropId(w.id),
+                onDrop: () => { if (dragId !== null) move(dragId, items.findIndex((x) => x.id === w.id)); setDragId(null); setDropId(null); },
+              }}
+            />
+          ))}
+          {items.length > SHOW_ITEMS && (
+            <div className="list-more">
+              <button type="button" className="show-all" onClick={() => setShowAll(!showAll)} aria-expanded={showAll}>
+                {showAll ? "Show fewer" : `Show ${items.length - SHOW_ITEMS} more work items`}
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
+
+function WorkItemRow({ ctx, item: w, index, prefix, selected, onSelect, expanded, onExpand, merged, onMode, onMove, dragging, dropTarget, drag }: {
+  ctx: PRContext; item: WorkItem; index: number; prefix: string; selected: boolean; onSelect: (on: boolean) => void;
+  expanded: boolean; onExpand: () => void; merged: boolean; onMode: (m: "agent" | "me") => void; onMove: (to: number) => void;
+  dragging: boolean; dropTarget: boolean;
+  drag: { onStart: () => void; onEnd: () => void; onOver: () => void; onDrop: () => void };
+}) {
+  const { pr, state } = ctx.data!;
+  const [handle, setHandle] = useState(false);
+  const threads = w.thread_ids.map((id) => pr.threads.find((t) => t.id === id)).filter((t): t is Thread => !!t);
+  const files = [...new Set(threads.map((t) => t.path.split("/").pop()))].join(", ");
+  const done = w.status === "committed";
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === "ArrowUp") { e.preventDefault(); onMove(index - 1); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); onMove(index + 1); }
+  };
+  const over = (e: DragEvent) => { e.preventDefault(); drag.onOver(); };
+  return (
+    <div className={`wi ${selected ? "sel" : ""} ${dragging ? "dragging" : ""} ${dropTarget ? "drop" : ""}`}
+      draggable={handle} onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; drag.onStart(); }}
+      onDragEnd={() => { setHandle(false); drag.onEnd(); }} onDragOver={over} onDrop={(e) => { e.preventDefault(); drag.onDrop(); }}>
+      <div className="wi-row">
+        <button type="button" className="wi-grip" aria-label={`Move “${w.title}” (arrow keys)`} title="Drag to reorder"
+          onMouseDown={() => setHandle(true)} onMouseUp={() => setHandle(false)} onKeyDown={onKey}>
+          <GripIcon />
+        </button>
+        <input type="checkbox" checked={selected} onChange={(e) => onSelect(e.target.checked)} aria-label={`Select ${w.title}`} />
+        <div className="wi-text">
+          <div className="row-wrap tight-6">
+            <a className="wi-title" href={prHref(pr.ref, "fix", String(w.id))}>{w.title}</a>
+            {merged && <span className="tag-merged">merged</span>}
+          </div>
+          <div className="wi-meta">
+            <StatusDots progress={itemProgress(w)} />
+            {files && <code className="path-chip">{files}</code>}
+            <button type="button" className="wi-threads" onClick={onExpand} aria-expanded={expanded}>
+              {plural(threads.length, "thread")}{expanded ? <ChevronUpIcon /> : <ChevronDownIcon size={12} />}
+            </button>
+            {w.error && w.status === "failed" && <span className="error small truncate" title={w.error}>{w.error}</span>}
+          </div>
+        </div>
+        <div className="seg who" role="group" aria-label={`Who does ${w.title}`}>
+          <button type="button" className={w.mode === "agent" ? "on" : ""} aria-pressed={w.mode === "agent"} disabled={done} onClick={() => onMode("agent")}>
+            <SparkleIcon size={13} />Agent
+          </button>
+          <button type="button" className={w.mode === "me" ? "on" : ""} aria-pressed={w.mode === "me"} disabled={done} onClick={() => onMode("me")}>
+            <PersonIcon />Me
+          </button>
+        </div>
+      </div>
+      {expanded && (
+        <div className="wi-thread-list">
+          {threads.map((t) => (
+            <a key={t.id} className="wi-thread" href={prHref(pr.ref, "triage", encodeURIComponent(t.id))}>
+              <DecisionKey decision="fix" look="suggested" />
+              <span className="grow min0">{threadTitle(t, state)}</span>
+              <PathChip path={t.path} line={threadLine(t)} prefix={prefix} plain />
+            </a>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-function WorkItems({ ctx, fixes }: { ctx: PRContext; fixes: number }) {
+/** What triage decided, and where each part goes. */
+function FromTriage({ ctx, counts, undecided, total }: { ctx: PRContext; counts: Map<Decision, number>; undecided: number; total: number }) {
   const { pr, state } = ctx.data!;
-  const aiName = useAIName();
-  const [expanded, setExpanded] = useState<number>();
-  const plan = useMutation({ mutationFn: () => api.plan(pr.ref), onSuccess: ctx.setState });
-  const draftAll = useMutation({ mutationFn: () => api.draftAll(pr.ref), onSuccess: ctx.setState });
-  const setMode = (id: number, mode: "agent" | "me") => api.patchItem(pr.ref, id, { mode }).then(ctx.setState);
-
-  const counts = { drafting: 0, ready: 0, pending: 0, failed: 0, committed: 0 };
-  for (const w of state.plan) if (w.mode === "agent" || w.status === "committed") counts[w.status]++;
-  const agentWaiting = state.plan.filter((w) => w.mode === "agent" && (w.status === "pending" || w.status === "failed")).length;
-
+  const decided = total - undecided;
+  const segs = decisionSegments(counts, ["fix", "already_done", "reply", "push_back", "no_action", "defer"]);
+  const label = `Triage progress: ${segs.filter((s) => s.n).map((s) => `${s.n} ${s.label}`).join(", ")}, ${undecided} undecided`;
+  const fixes = counts.get("fix") ?? 0;
+  const deferred = counts.get("defer") ?? 0;
   return (
-    <section className="stack">
-      <div className="row-between">
-        <h2 className="section-title">Work items{state.plan.length ? ` · ${state.plan.length}` : ""}</h2>
-        <div className="row-wrap">
-          {!state.plan.length && (
-            <button className="btn primary" onClick={() => plan.mutate()} disabled={plan.isPending}>
-              {plan.isPending ? "Grouping…" : `Group ${fixes} fix${fixes === 1 ? "" : "es"} into work items`}
-            </button>
-          )}
+    <section className="panel" aria-labelledby="tri-h">
+      <div className="panel-head column stretch">
+        <div className="row-between">
+          <h2 id="tri-h">From triage</h2>
+          <span className="small muted"><b className="fg">{decided}</b> of {total} decided</span>
         </div>
+        <SegmentBar segments={segs} label={label} legend={false} rest={{ label: "Undecided", n: undecided }} />
       </div>
-      {!state.plan.length && !plan.isPending && (
-        <p className="muted small">{aiName} groups the fixes so that each work item is one coherent commit. Agent items are drafted in their own worktree; nothing is pushed until Respond.</p>
-      )}
-      {plan.error && <div className="banner error">{(plan.error as Error).message}</div>}
-      {state.plan.length > 0 && (
-        <div className="info-bar">
-          <span className="grow small">
-            {counts.drafting ? `Agent is drafting ${counts.drafting} item${counts.drafting === 1 ? "" : "s"}. ` : ""}
-            {counts.ready} patch{counts.ready === 1 ? "" : "es"} ready · {counts.committed} committed
-            {counts.failed ? ` · ${counts.failed} failed` : ""}
-          </span>
-          {agentWaiting > 0 && (
-            <button className="btn sm" onClick={() => draftAll.mutate()} disabled={draftAll.isPending}>
-              Draft {agentWaiting} agent item{agentWaiting === 1 ? "" : "s"} in the background
-            </button>
-          )}
-        </div>
-      )}
-      {draftAll.error && <div className="banner error">{(draftAll.error as Error).message}</div>}
-      {state.plan.map((w) => {
-        const files = new Set(w.thread_ids.map((id) => pr.threads.find((t) => t.id === id)?.path));
-        return (
-          <div key={w.id} className="card item">
-            <div className="item-row">
-              <span className="item-n">{w.id}</span>
-              <div className="grow min0">
-                <a className="strong" href={prHref(pr.ref, "fix", String(w.id))}>{w.title}</a>
-                <div className="muted small">
-                  {files.size} file{files.size === 1 ? "" : "s"} ·{" "}
-                  <button className="threads-link" aria-expanded={expanded === w.id} onClick={() => setExpanded(expanded === w.id ? undefined : w.id)}>
-                    {w.thread_ids.length} thread{w.thread_ids.length === 1 ? "" : "s"} {expanded === w.id ? "▴" : "▾"}
-                  </button>
-                </div>
-              </div>
-              <span className={`pill ${w.status === "committed" ? "ok" : w.status === "failed" ? "warn" : ""}`}>
-                {(w.status === "drafting" || w.checks_running || w.proposed_fix?.status === "running") && <><Spinner label="Agent working" />&nbsp;</>}
-                {itemStatus(w)}
-              </span>
-              <div className="seg" role="group" aria-label="Who does this item">
-                <button className={w.mode === "agent" ? "on" : ""} disabled={w.status === "committed"} onClick={() => setMode(w.id, "agent")}>Agent drafts</button>
-                <button className={w.mode === "me" ? "on" : ""} disabled={w.status === "committed"} onClick={() => setMode(w.id, "me")}>I'll do it</button>
-              </div>
-            </div>
-            {expanded === w.id && (
-              <ul className="thread-list">
-                {w.thread_ids.map((id) => {
-                  const t = pr.threads.find((x) => x.id === id);
-                  return t && <li key={id}><span className="small">{threadTitle(t, state)}</span> <span className="mono muted tiny">{where(t)}</span></li>;
-                })}
-              </ul>
-            )}
-          </div>
-        );
-      })}
+      <div className="tri-rows">
+        <a className="tri-row" href="#work-items">
+          <DecisionKey decision="fix" look="suggested" />
+          <span className="tri-n">{fixes}</span>
+          <span className="tri-label">Fix <ArrowRightIcon className="arrow" /><span className="muted">{plural(state.plan.length, "work item")}</span></span>
+        </a>
+        {deferred > 0 && (
+          <a className="tri-row" href="#issue-h">
+            <DecisionKey decision="defer" look="suggested" />
+            <span className="tri-n">{deferred}</span>
+            <span className="tri-label">Defer <ArrowRightIcon className="arrow" /><span className="muted">follow-up issue</span></span>
+          </a>
+        )}
+        {undecided > 0 && (
+          <a className="tri-row" href={prHref(pr.ref, "triage")}>
+            <span className="dec-key undecided" aria-hidden="true">?</span>
+            <span className="tri-n muted">{undecided}</span>
+            <span className="tri-label muted">Undecided</span>
+            <span className="tri-go">Finish triage →</span>
+          </a>
+        )}
+      </div>
     </section>
   );
 }
 
-/** Deferred threads go into one Jira issue; their replies then name it. */
-function JiraSection({ ctx }: { ctx: PRContext }) {
+/** The follow-up issue for deferred threads, drafted from them in the same shape as the
+ *  Jira issue reviewr files. */
+export function followUpIssue(pr: PullRequest, state: ReviewState, threadIds: string[]) {
+  const title = `Follow-up from PR #${pr.ref.number}: ${pr.title}`;
+  const lines = threadIds.map((id) => {
+    const t = pr.threads.find((x) => x.id === id);
+    if (!t) return "";
+    const first = t.comments[0];
+    const note = state.decisions[id]?.note;
+    return [
+      `- [${threadTitle(t, state)}](${first?.url ?? pr.url}) — \`${t.path}${threadLine(t) ? `:${threadLine(t)}` : ""}\``,
+      first?.body.trim() ? `  ${first.author}: ${excerpt(first.body, 400)}` : "",
+      note ? `  Note: ${note}` : "",
+    ].filter(Boolean).join("  \n"); // two spaces: a line break inside the list item
+  }).filter(Boolean);
+  const body = `Review comments deferred from [${pr.ref.owner}/${pr.ref.repo}#${pr.ref.number}: ${pr.title}](${pr.url}).\n\n${lines.join("\n")}`;
+  return { title, body };
+}
+
+function FollowUpIssue({ ctx }: { ctx: PRContext }) {
   const { pr, state } = ctx.data!;
   const config = useQuery({ queryKey: ["config"], queryFn: api.config });
   const tracked = new Set(state.jira_issues.flatMap((i) => i.thread_ids));
-  const deferred = Object.entries(state.decisions).filter(([id, d]) => d.decision === "defer" && !tracked.has(id)).map(([id]) => id);
+  const open = new Set(pr.threads.filter((t) => !t.is_resolved).map((t) => t.id));
+  const deferred = Object.entries(state.decisions).filter(([id, d]) => d.decision === "defer" && !tracked.has(id) && open.has(id)).map(([id]) => id);
+  const issue = followUpIssue(pr, state, deferred);
+  const [copied, setCopied] = useState(false);
   const create = useMutation({
     mutationFn: async () => {
       const st = await api.createJira(pr.ref, deferred);
@@ -206,30 +396,49 @@ function JiraSection({ ctx }: { ctx: PRContext }) {
     onSuccess: ctx.setState,
   });
   const project = config.data?.jira_project;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(`# ${issue.title}\n\n${issue.body}\n`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch { /* the text is selectable */ }
+  };
 
   return (
-    <div className="stack-gap jira" style={{ marginTop: 8 }}>
-      {state.jira_issues.map((i) => (
-        <div key={i.key} className="small">
-          <a href={i.url} target="_blank" rel="noreferrer" className="mono with-icon"><BrandIcon name="atlassian" />{i.key}</a>{" "}
-          <span className="muted">· {i.thread_ids.length} deferred thread{i.thread_ids.length === 1 ? "" : "s"}</span>
-        </div>
-      ))}
-      {deferred.length > 0 && (project ? (
-        <button
-          className="btn sm with-icon"
-          disabled={create.isPending}
-          onClick={() => {
-            if (confirm(`Create a ${project} issue in Jira listing ${deferred.length} deferred thread${deferred.length === 1 ? "" : "s"}?`)) create.mutate();
-          }}
-        >
-          <BrandIcon name="atlassian" />
-          {create.isPending ? "Creating…" : `Create a Jira issue for ${deferred.length} deferred`}
-        </button>
-      ) : (
-        <p className="muted small">To file deferred threads in Jira, <a href="#/settings">set up Jira in Settings</a>.</p>
-      ))}
-      {create.error && <p className="error small">{(create.error as Error).message}</p>}
-    </div>
+    <section className="panel" aria-labelledby="issue-h">
+      <div className="panel-head">
+        <DecisionKey decision="defer" look="suggested" />
+        <h2 id="issue-h">Follow-up issue</h2>
+        <span className="spacer" />
+        <span className="small muted">{plural(deferred.length, "deferred thread")}</span>
+      </div>
+      <div className="panel-body">
+        {state.jira_issues.map((i) => (
+          <div key={i.key} className="small">
+            <a href={i.url} target="_blank" rel="noreferrer" className="mono with-icon"><BrandIcon name="atlassian" />{i.key}</a>{" "}
+            <span className="muted">· {plural(i.thread_ids.length, "deferred thread")}</span>
+          </div>
+        ))}
+        {deferred.length > 0 && (
+          <>
+            <div className="issue-draft">
+              <div className="issue-title">{issue.title}</div>
+              <div className="issue-body"><Markdown text={issue.body} /></div>
+            </div>
+            <button className="btn" onClick={copy}>{copied ? <CheckIcon /> : <CopyIcon />}{copied ? "Copied" : "Copy as Markdown"}</button>
+            <div className="or-line" aria-hidden="true"><span />or file it directly<span /></div>
+            {project ? (
+              <button className="btn" disabled={create.isPending}
+                onClick={() => { if (confirm(`Create a ${project} issue in Jira listing ${plural(deferred.length, "deferred thread")}?`)) create.mutate(); }}>
+                <BrandIcon name="atlassian" size={16} />{create.isPending ? "Creating…" : `Create in Jira (${project})`}
+              </button>
+            ) : (
+              <a className="btn dashed" href="#/settings"><BrandIcon name="atlassian" size={16} />Connect Jira</a>
+            )}
+            {create.error && <p className="error small">{(create.error as Error).message}</p>}
+          </>
+        )}
+      </div>
+    </section>
   );
 }

@@ -314,6 +314,33 @@ def post_plan(owner: str, repo: str, number: int) -> ReviewState:
     return store().update_state(ref, lambda s: setattr(s, "plan", items))
 
 
+class PlanOrder(BaseModel):
+    ids: list[int]
+
+
+@app.put(PR + "/plan/order")
+def put_plan_order(owner: str, repo: str, number: int, req: PlanOrder) -> ReviewState:
+    """Reorder the work items: the commit order."""
+    try:
+        return store().update_state(_ref(owner, repo, number), lambda s: s.reorder_plan(req.ids))
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+class MergeItems(BaseModel):
+    ids: list[int]
+    title: str | None = None
+
+
+@app.post(PR + "/plan/merge")
+def post_plan_merge(owner: str, repo: str, number: int, req: MergeItems) -> ReviewState:
+    """Merge work items into one (one commit)."""
+    try:
+        return store().update_state(_ref(owner, repo, number), lambda s: s.merge_items(req.ids, req.title))
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+
+
 class ItemPatch(BaseModel):
     mode: str | None = None
     title: str | None = None

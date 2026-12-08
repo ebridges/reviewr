@@ -112,3 +112,29 @@ class ReviewState(BaseModel):
 
     def fix_thread_ids(self) -> list[str]:
         return [tid for tid, d in self.decisions.items() if d.decision == "fix"]
+
+    def reorder_plan(self, ids: list[int]) -> None:
+        """Put the work items in this order (the order they're drafted and committed in)."""
+        by_id = {w.id: w for w in self.plan}
+        if sorted(ids) != sorted(by_id):
+            raise ValueError("The new order must list every work item once.")
+        self.plan = [by_id[i] for i in ids]
+
+    def merge_items(self, ids: list[int], title: str | None = None) -> WorkItem:
+        """Fold several work items into the first of them (in plan order), so they become
+        one commit. Only items with no draft and no commit can be merged."""
+        wanted = set(ids)
+        items = [w for w in self.plan if w.id in wanted]
+        if len(items) < 2 or len(items) != len(wanted):
+            raise ValueError("Choose two or more work items to merge.")
+        if any(w.status not in ("pending", "failed") for w in items):
+            raise ValueError("Only work items that haven't been drafted or committed can be merged.")
+        keep = items[0]
+        threads = [tid for w in items for tid in w.thread_ids]
+        keep.thread_ids = list(dict.fromkeys(threads))
+        keep.title = title or keep.title
+        keep.instruction = "\n".join(w.instruction for w in items if w.instruction)
+        keep.status, keep.patch, keep.error, keep.prompt, keep.checks = "pending", "", None, None, {}
+        keep.check_report = None
+        self.plan = [w for w in self.plan if w.id == keep.id or w.id not in wanted]
+        return keep

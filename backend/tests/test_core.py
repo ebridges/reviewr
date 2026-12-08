@@ -490,3 +490,28 @@ def test_codex_structured_call(monkeypatch):
     monkeypatch.setattr(ai, "current", lambda: "codex")
     monkeypatch.setattr(client.subprocess, "run", fake_run)
     assert client.structured(LLMConfig(), "sys", "user", Answer, step="suggest").word == "fig"
+
+
+def test_plan_reorder_and_merge():
+    """Plan: drag to reorder (commit order), and merge selected items into one."""
+    from reviewr.state import ReviewState, WorkItem
+
+    s = ReviewState(plan=[
+        WorkItem(id=1, title="a", thread_ids=["T1"]),
+        WorkItem(id=2, title="b", thread_ids=["T2"], instruction="keep it small"),
+        WorkItem(id=3, title="c", thread_ids=["T3", "T1"]),
+        WorkItem(id=4, title="d", thread_ids=["T4"], status="committed"),
+    ])
+    s.reorder_plan([3, 1, 2, 4])
+    assert [w.id for w in s.plan] == [3, 1, 2, 4]
+    with pytest.raises(ValueError):
+        s.reorder_plan([1, 2])
+
+    merged = s.merge_items([1, 3])
+    assert merged.id == 3 and merged.title == "c" and merged.thread_ids == ["T3", "T1"]
+    assert [w.id for w in s.plan] == [3, 2, 4]
+    s.merge_items([2, 3], title="b and c")
+    assert [(w.id, w.title) for w in s.plan] == [(3, "b and c"), (4, "d")]
+    assert s.item(3).thread_ids == ["T3", "T1", "T2"] and s.item(3).instruction == "keep it small"
+    with pytest.raises(ValueError, match="drafted or committed"):
+        s.merge_items([3, 4])
