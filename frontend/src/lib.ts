@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, type Decision, type PRRef, type PRView, type ReviewState, type Thread } from "./api";
 
 export const DECISIONS: { key: Decision; label: string; shortcut: string }[] = [
@@ -123,3 +123,40 @@ export function useAIName(): string {
   const q = useQuery({ queryKey: ["ai"], queryFn: api.ai, staleTime: 60_000 });
   return q.data?.provider === "codex" ? "Codex" : "Claude";
 }
+
+/** The decisions in the order the summary bar and legends list them. */
+export const DECISION_ORDER: Decision[] = ["fix", "already_done", "reply", "no_action", "push_back", "defer"];
+
+export const decisionKey = (d: Decision) => DECISIONS.find((x) => x.key === d)!.shortcut.toUpperCase();
+
+/** What happens next for each decision, as a short chain of steps. */
+export const DECISION_STEPS: Record<Decision, string[]> = {
+  fix: ["Work item in Plan", "Commit linked in reply", "Thread resolved"],
+  already_done: ["Reply points at current code", "Thread resolved"],
+  reply: ["Reply drafted", "Posted in Respond", "No code change"],
+  push_back: ["Reply explains why not", "Reviewer decides"],
+  defer: ["Follow-up issue", "Reply names it", "Thread stays open"],
+  no_action: ["Nothing sent"],
+};
+
+/** The directory prefix every path shares, minus its last folder (so "tfa_me/" stays
+ *  visible when all threads are in one integration): "homeassistant/components/". */
+export function commonPrefix(paths: string[]): string {
+  if (!paths.length) return "";
+  const dirs = paths.map((p) => p.split("/").slice(0, -1));
+  const first = dirs[0];
+  let n = 0;
+  while (n < first.length && dirs.every((d) => d[n] === first[n])) n++;
+  n = Math.max(0, n - 1);
+  return n ? first.slice(0, n).join("/") + "/" : "";
+}
+
+/** The shared prefix of the PR's thread paths, for PathChip. */
+export function usePathPrefix(threads: Thread[]): string {
+  return useMemo(() => commonPrefix(threads.map((t) => t.path)), [threads]);
+}
+
+/** "3:29 PM", for "suggested at". */
+export const shortTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
