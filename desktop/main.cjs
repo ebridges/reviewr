@@ -31,10 +31,14 @@ const ROOT = path.resolve(__dirname, "..");
 const PACKAGED = app.isPackaged;
 const DEV = !PACKAGED && process.env.REVIEWR_DEV === "1";
 const CONFIG_DIR = path.join(os.homedir(), ".config", "reviewr");
-// Made from build/icon.svg by scripts/make-icons.sh; icon.icns is for packaging.
-// Electron's default icon is used if the file is missing.
-const ICON_FILE = path.join(__dirname, "build", "icon.png");
-const ICON = fs.existsSync(ICON_FILE) ? ICON_FILE : undefined;
+// Made from build/icon.svg by scripts/make-icons.sh; icon.icns and AppIcon.icon are for
+// packaging. Electron's default icon is used if a file is missing.
+const iconFile = (name) => {
+  const file = path.join(__dirname, "build", name);
+  return fs.existsSync(file) ? file : undefined;
+};
+const ICON = iconFile("icon.png");
+const ICON_DARK = iconFile("icon-dark.png") || ICON;
 const SMOKE = process.env.REVIEWR_SMOKE;
 const children = [];
 let logStream;
@@ -218,7 +222,14 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     app.setName("reviewr");
-    if (process.platform === "darwin" && ICON) app.dock.setIcon(ICON);
+    // From source, the Dock shows Electron's icon unless it's set, so set ours and follow
+    // the system appearance. The packaged app leaves the Dock alone: macOS draws its icon
+    // from the bundle, which on macOS 26 adapts to dark, clear and tinted by itself.
+    if (process.platform === "darwin" && !PACKAGED && ICON) {
+      const setDockIcon = () => app.dock.setIcon(nativeTheme.shouldUseDarkColors ? ICON_DARK : ICON);
+      setDockIcon();
+      nativeTheme.on("updated", setDockIcon);
+    }
     try {
       const url = await startServers();
       createWindow(url, routeFrom(process.argv));
