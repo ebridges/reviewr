@@ -135,6 +135,8 @@ def test_trace_stale_moved_and_edited(tmp_path: Path):
     edited = git.trace_stale(tmp_path, "a.py", base, 15, "HEAD")
     assert edited.status == "edited"
     assert "line 15 rewritten" in edited.current_snippet
+    assert edited.diff.startswith("@@ -11,") and "\n-line 15\n+line 15 rewritten" in edited.diff
+    assert moved.diff == ""
 
     run("rm", "-q", "a.py")
     run("commit", "-qm", "delete")

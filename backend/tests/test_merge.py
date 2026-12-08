@@ -429,3 +429,43 @@ def test_merge_of_main_counts_as_one_commit_to_push(setup):
     merge.commit(cfg, pr, "Merge main")
     assert int(sh(clone, "rev-list", "--count", "origin/feature..HEAD")) == 2  # the merge and main's commit
     assert g.commits_ahead(clone, "origin/feature") == 1
+
+
+def _api_client(cfg, pr):
+    """The HTTP API on `cfg`'s settings, with `pr` cached so nothing calls GitHub."""
+    from fastapi.testclient import TestClient
+
+    from reviewr import api
+    from reviewr.config import save_config
+
+    save_config(cfg)
+    api.store.cache_clear()
+    api.store().put_pr(pr)
+    return TestClient(api.app)
+
+
+def test_trace_fetches_the_commit_a_stale_comment_was_on(setup):
+    """Triage's "Fetch missing commits": the comment's commit isn't in the clone yet."""
+    from reviewr import git as g
+    from reviewr.models import Comment, Thread
+
+    cfg, pr, clone = setup
+    origin = clone.parent / "origin"
+    sh(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+    sh(origin, "checkout", "-qb", "force-pushed-away", "feature")
+    write(origin, {"app.py": "import os\n\ndef greet(name):\n    return 'yo ' + name\n\nX = 1\n"})
+    sh(origin, "commit", "-qam", "old PR head")
+    old = sh(origin, "rev-parse", "HEAD").strip()
+    sh(origin, "checkout", "-q", "main")
+    assert not g.has_commit(clone, old)
+
+    t = Thread(id="T", path="app.py", line=None, original_line=4, is_resolved=False, is_outdated=True, original_commit=old,
+               comments=[Comment(id="c", author="rev", body="why yo?", created_at=datetime.now(UTC), url="u")])
+    client = _api_client(cfg, pr.model_copy(update={"threads": [t]}))
+    assert client.get("/api/prs/o/r/1/threads/T/trace").json()["status"] == "unknown"
+
+    res = client.post("/api/prs/o/r/1/threads/T/trace/fetch")
+    assert res.status_code == 200, res.text
+    trace = res.json()
+    assert trace["status"] == "edited" and "-    return 'yo ' + name" in trace["diff"]
+    assert g.has_commit(clone, old)

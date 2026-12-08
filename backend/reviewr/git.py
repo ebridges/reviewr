@@ -162,6 +162,7 @@ def trace_stale(repo: Path, path: str, original_commit: str | None, original_lin
         })
 
     current_line, edited = _map_line(repo, original_commit, head, path, current_path, original_line)
+    hunk = _hunk_with_line(repo, original_commit, head, path, current_path, original_line) if edited else ""
     cur_snip, cur_start = snippet(show(repo, head, current_path), current_line)
     # File-level history. `git log -L` returns nothing when the line itself was
     # rewritten, which is the case that matters most here.
@@ -187,7 +188,27 @@ def trace_stale(repo: Path, path: str, original_commit: str | None, original_lin
         current_snippet=cur_snip,
         snippet_start_original=orig_start,
         snippet_start_current=cur_start,
+        diff=hunk,
     )
+
+
+def _hunk_with_line(repo: Path, old: str, new: str, old_path: str, new_path: str, line: int) -> str:
+    """The hunk of old..new that changed `line` of old:old_path, with a few lines of
+    context, starting at its @@ header."""
+    diff = _git(repo, "diff", f"-U{SNIPPET_CONTEXT}", "-M", old, new, "--", old_path, new_path).stdout
+    hunks: list[list[str]] = []
+    for row in diff.splitlines():
+        if row.startswith("@@"):
+            hunks.append([row])
+        elif hunks:
+            hunks[-1].append(row)
+    for h in hunks:
+        m = _HUNK.match(h[0])
+        if m:
+            a, b = int(m.group(1)), int(m.group(2) or 1)
+            if a <= line < a + max(b, 1):
+                return "\n".join(h)
+    return ""
 
 
 def _commits(log: str) -> list[TraceCommit]:

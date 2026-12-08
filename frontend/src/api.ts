@@ -155,6 +155,8 @@ export interface StaleTrace {
   current_snippet: string;
   snippet_start_original: number;
   snippet_start_current: number;
+  /** The hunk since the comment that changed the commented line, from its @@ header. */
+  diff: string;
 }
 
 export interface Submission {
@@ -401,6 +403,9 @@ export const api = {
   pr: (r: PRRef, refresh = false) => call<PRView>(`${base(r)}?refresh=${refresh}`),
   suggest: (r: PRRef, force = false) => call<ReviewState>(`${base(r)}/suggest?force=${force}`, send("POST")),
   trace: (r: PRRef, threadId: string) => call<StaleTrace>(`${base(r)}/threads/${encodeURIComponent(threadId)}/trace`),
+  /** Fetches the commit a stale comment was written on, then traces again. */
+  traceFetch: (r: PRRef, threadId: string) =>
+    call<StaleTrace>(`${base(r)}/threads/${encodeURIComponent(threadId)}/trace/fetch`, send("POST")),
   decide: (r: PRRef, threadIds: string[], decision: Decision, note?: string) =>
     call<ReviewState>(`${base(r)}/decisions`, send("PUT", { thread_ids: threadIds, decision, note })),
   clearDecisions: (r: PRRef, threadIds: string[]) =>

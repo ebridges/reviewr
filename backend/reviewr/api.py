@@ -199,6 +199,25 @@ def get_trace(owner: str, repo: str, number: int, thread_id: str) -> StaleTrace:
     return git.trace_stale(_repo_path(ref), t.path, t.original_commit, t.original_line, pr.head_oid)
 
 
+@app.post(PR + "/threads/{thread_id}/trace/fetch")
+def post_trace_fetch(owner: str, repo: str, number: int, thread_id: str) -> StaleTrace:
+    """Fetch the commit a stale comment was written on, if the clone doesn't have it, and
+    trace again. GitHub serves a commit by its SHA; if that fails, the PR's head ref."""
+    ref = _ref(owner, repo, number)
+    path = _repo_path(ref)
+    pr = _load_pr(ref)
+    t = pr.thread(thread_id)
+    if not t.original_commit:
+        raise HTTPException(409, "GitHub didn't say which commit this comment was written on.")
+    if not git.has_commit(path, t.original_commit):
+        error = merge._fetch(path, t.original_commit, force=True)
+        if error and not git.has_commit(path, t.original_commit):
+            merge._fetch(path, f"refs/pull/{number}/head", force=True)
+        if not git.has_commit(path, t.original_commit):
+            raise HTTPException(502, f"Couldn't fetch {t.original_commit[:7]} from GitHub: {error or 'not found'}")
+    return git.trace_stale(path, t.path, t.original_commit, t.original_line, pr.head_oid)
+
+
 class DecideRequest(BaseModel):
     thread_ids: list[str]
     decision: Decision
