@@ -26,11 +26,27 @@ export function EditorIcon({ editor, size = 14 }: { editor: string; size?: numbe
   );
 }
 
+const EDITOR_LABEL: Record<string, string> = { vscode: "VS Code", cursor: "Cursor", pycharm: "PyCharm" };
+
+/** An editor's display name: "VS Code" for "vscode"; your own editors by their key. */
+export const editorLabel = (editor: string) => EDITOR_LABEL[editor] ?? editor;
+
 /** "Open in editor", with the selected editor's icon; its name is in the tooltip. */
 export function OpenInEditor({ editor, onClick, className = "link small" }: { editor: string; onClick: () => void; className?: string }) {
   return (
-    <button className={`${className} with-icon`} onClick={onClick} title={`Open in ${editor}`}>
+    <button className={`${className} with-icon`} onClick={onClick} title={`Open in ${editorLabel(editor)}`}>
       <EditorIcon editor={editor} /> Open in editor
+    </button>
+  );
+}
+
+/** Icon-only "Open in <editor>", for tight rows. With `disabledTitle`, it is disabled
+ *  and that says why. */
+export function OpenInEditorIcon({ editor, onClick, disabledTitle }: { editor: string; onClick: () => void; disabledTitle?: string }) {
+  const title = disabledTitle ?? `Open in ${editorLabel(editor)}`;
+  return (
+    <button className="icon-btn bordered editor-btn" onClick={onClick} disabled={!!disabledTitle} title={title} aria-label={title}>
+      <EditorIcon editor={editor} size={16} />
     </button>
   );
 }

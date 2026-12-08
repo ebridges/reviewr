@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, useEffect, useRef, type ReactNode } from "react";
 import type { PRView } from "../api";
 import { prHref, type Route } from "../lib";
 import { ciSteps, useCIStatus } from "../pages/CI";
@@ -6,7 +6,6 @@ import { mergeStatus, mergeSteps, useBranchStatus, type WorkflowStep } from "../
 import { AISwitch } from "./AISwitch";
 import { BrandIcon } from "./Brand";
 import { WorkingBar } from "./WorkingBar";
-import { WorkspaceMenu } from "./WorkspacePanel";
 
 export const STEPS = [
   { page: "overview", label: "Overview" },
@@ -18,17 +17,20 @@ export const STEPS = [
 
 export function Header({ route, view }: { route: Route; view?: PRView }) {
   const pr = view?.pr;
-  const st = view?.state;
-  const open = pr?.threads.filter((t) => !t.is_resolved) ?? [];
-  const decided = open.filter((t) => st?.decisions[t.id]).length;
-  const committed = st?.plan.filter((w) => w.status === "committed").length ?? 0;
-  const counts: Record<string, string> = {
-    triage: pr ? ` · ${decided}/${open.length}` : "",
-    fix: st?.plan.length ? ` · ${committed}/${st.plan.length}` : "",
-  };
+  // Its height, for what sticks below it (the workspace drawer, the Triage queue).
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const set = () => document.documentElement.style.setProperty("--topbar-h", `${el.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   return (
-    <header className="topbar">
+    <header className="topbar" ref={ref}>
       <a className="logo" href="#/"><img src="/icon.svg" alt="" />reviewr</a>
       {route.page !== "prs" && <a href="#/" className="small">← All pull requests</a>}
       {pr && (
@@ -37,10 +39,8 @@ export function Header({ route, view }: { route: Route; view?: PRView }) {
           #{pr.ref.number} · {pr.title}
         </a>
       )}
-      {pr && <WorkspaceMenu prRef={pr.ref} headRef={pr.head_ref} />}
       <span className="spacer" />
       <AISwitch />
-      {route.ref && <WorkflowTracker route={route} counts={counts} base={pr?.base_ref ?? "main"} />}
       {!route.ref && (
         <a href="#/settings" className="icon-link" aria-label="Settings" title="Settings">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -51,6 +51,27 @@ export function Header({ route, view }: { route: Route; view?: PRView }) {
       )}
       {view && <WorkingBar view={view} />}
     </header>
+  );
+}
+
+/** The bar below the header on a PR's pages: the workflow tracker, and `end` (the
+ *  workspace drawer's toggles) at its right. */
+export function StepBar({ route, view, end }: { route: Route; view?: PRView; end?: ReactNode }) {
+  const pr = view?.pr;
+  const st = view?.state;
+  const open = pr?.threads.filter((t) => !t.is_resolved) ?? [];
+  const decided = open.filter((t) => st?.decisions[t.id]).length;
+  const committed = st?.plan.filter((w) => w.status === "committed").length ?? 0;
+  const counts: Record<string, string> = {
+    triage: pr ? ` · ${decided}/${open.length}` : "",
+    fix: st?.plan.length ? ` · ${committed}/${st.plan.length}` : "",
+  };
+  return (
+    <div className="step-bar">
+      {route.ref && <WorkflowTracker route={route} counts={counts} base={pr?.base_ref ?? "main"} />}
+      <span className="spacer" />
+      {end}
+    </div>
   );
 }
 

@@ -125,7 +125,11 @@ export interface WorkStatus {
   uncommitted?: string[];
 }
 
-export interface EnvStatus { name: string; key: string; status: "ready" | "missing" | "installing" | "failed"; path: string; log_tail: string }
+export interface EnvStatus {
+  name: string; key: string; status: "ready" | "missing" | "installing" | "failed"; path: string; log_tail: string;
+  /** Another PR with the same lockfiles has used this install too. */
+  shared?: boolean;
+}
 
 export interface ReviewState {
   suggestions: Record<string, Suggestion>;
@@ -424,8 +428,13 @@ export const api = {
   cleanupPlan: () => call<CleanupView>("/api/cleanup"),
   cleanup: () => call<{ done: string[]; freed_mb: number }>("/api/cleanup", send("POST", { confirm: true })),
   envs: (r: PRRef) => call<EnvStatus[]>(`${base(r)}/envs`),
-  installEnvs: (r: PRRef) => call<EnvStatus[]>(`${base(r)}/envs/install`, send("POST")),
+  /** Starts installs in the background; with `name`, only that one (e.g. a retry). */
+  installEnvs: (r: PRRef, name?: string) =>
+    call<EnvStatus[]>(`${base(r)}/envs/install${name ? `?name=${encodeURIComponent(name)}` : ""}`, send("POST")),
   work: (r: PRRef) => call<WorkStatus>(`${base(r)}/work`),
+  /** Checks out the PR branch without opening an editor, and starts its installs. */
+  checkout: (r: PRRef) => call<WorkStatus>(`${base(r)}/work/checkout`, send("POST")),
+  reveal: (r: PRRef) => call<{ path: string }>(`${base(r)}/work/reveal`, send("POST")),
   workDiff: (r: PRRef) => call<{ diff: string; worktree: string }>(`${base(r)}/work/diff`),
   ownFix: (r: PRRef, id: number, failure: string, label: string) =>
     call<ReviewState>(`${base(r)}/plan/${id}/fix`, send("POST", { failure, label })),

@@ -416,7 +416,7 @@ function OwnItem({ ctx, item }: { ctx: PRContext; item: WorkItem }) {
             )}
             <ReviewThreads ctx={ctx} item={item} />
             <p className="muted small">
-              Edit in the PR's workspace (open it from Workspace in the header), from VS Code or anywhere else. Your uncommitted changes there show up below, and Commit makes them this item's commit.
+              Edit in the PR's workspace (open it from the Workspace panel), from VS Code or anywhere else. Your uncommitted changes there show up below, and Commit makes them this item's commit.
             </p>
             <div className="card flush">
               <div className="card-head">
