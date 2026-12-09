@@ -349,7 +349,7 @@ function ThreadCard({ ctx, thread, prefix, side, stepDone, position, onDone, onN
             )}
           </div>
           <div className="decide-body">
-            <div className="dec-grid" role="group" aria-label="Decision">
+            <div className={`dec-grid${pressed ? " has-choice" : ""}`} role="group" aria-label="Decision">
               {DECISIONS.map((x) => {
                 const on = pressed === x.key;
                 const sug = s?.decision === x.key;

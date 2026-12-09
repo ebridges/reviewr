@@ -642,7 +642,11 @@ button.queue-group:hover { color: var(--fg); }
 .dec-btn { position: relative; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--fg); font: inherit; font-size: 15px; font-weight: 500; text-align: left; cursor: pointer; }
 .dec-btn:hover:not(:disabled) { border-color: var(--dec); }
 .dec-btn-key { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; border-radius: 5px; border: 1px solid var(--border-strong); font-family: var(--mono); font-size: 12px; color: var(--fg-muted); }
-.dec-btn.suggested { border: 2px solid var(--dec); padding: 0 11px; background: color-mix(in srgb, var(--dec) var(--tint-mix), var(--surface)); }
+/* Suggested is dashed (a proposal), chosen is filled (your decision): a solid outline would
+   read as selected. Once you choose something else, the suggestion steps back to a thin
+   dashed edge and its tag, so only your choice looks selected. */
+.dec-btn.suggested { border: 2px dashed var(--dec); padding: 0 11px; background: color-mix(in srgb, var(--dec) var(--tint-mix), var(--surface)); }
+.dec-grid.has-choice .dec-btn.suggested { border: 1px dashed color-mix(in srgb, var(--dec) 60%, var(--border-strong)); padding: 0 12px; background: var(--surface); }
 .dec-btn.chosen { border: 2px solid var(--dec); padding: 0 11px; background: var(--dec); color: #fff; }
 .dec-btn.chosen .dec-btn-key { border-color: rgba(255, 255, 255, 0.6); color: #fff; }
 .dec-btn.chosen .suggested-tag { color: #fff; }
