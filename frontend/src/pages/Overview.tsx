@@ -39,8 +39,10 @@ export function Overview({ ctx }: { ctx: PRContext }) {
   ];
   const cats = all.filter((c) => c.threads.length > 0);
 
+  // Count the same threads the decision bands show: stale threads have their own band.
+  const fresh = open.filter((t) => !t.is_outdated);
   const counts = new Map<Decision, number>();
-  for (const t of open) {
+  for (const t of fresh) {
     const d = state.suggestions[t.id]?.decision;
     if (d) counts.set(d, (counts.get(d) ?? 0) + 1);
   }
@@ -89,7 +91,7 @@ export function Overview({ ctx }: { ctx: PRContext }) {
           </div>
 
           {reading && <ReadingProgress />}
-          {!reading && hasSuggestions && <SegmentBar segments={segments} label={barLabel} />}
+          {!reading && hasSuggestions && <SegmentBar segments={segments} label={barLabel} rest={{ label: "Not suggested", n: fresh.length - suggested }} />}
           {!reading && !hasSuggestions && (
             <Hint>
               One {aiName} call reads every open thread and suggests a decision for each, comparing old and new code for
