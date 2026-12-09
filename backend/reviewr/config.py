@@ -22,7 +22,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +38,35 @@ DEFAULT_EDITORS: dict[str, list[str]] = {
     "cursor": ["cursor", "{root}", "--goto", "{path}:{line}"],
     "pycharm": ["pycharm", "{root}", "--line", "{line}", "{path}"],
 }
+
+# Paths in the settings file are written relative to these, so the file doesn't hold
+# one machine's home folder and a moved workspace moves its clones with it.
+HOME_TOKEN = "${HOME}"
+WORKSPACE_TOKEN = "${WORKSPACE}"
+
+
+def expand_path(value: str | Path, workspace: Path | None = None) -> Path:
+    """`~`, `$HOME`, `${HOME}` and (given the workspace folder) `${WORKSPACE}` at the
+    start of a path, made absolute. Nothing else is expanded."""
+    text = str(value)
+    if workspace is not None and (text == WORKSPACE_TOKEN or text.startswith(WORKSPACE_TOKEN + "/")):
+        return workspace / text[len(WORKSPACE_TOKEN) + 1:] if text != WORKSPACE_TOKEN else workspace
+    for token in (HOME_TOKEN, "$HOME"):
+        if text == token or text.startswith(token + "/"):
+            text = "~" + text[len(token):]
+            break
+    return Path(text).expanduser()
+
+
+def collapse_path(path: Path, workspace: Path | None = None) -> str:
+    """The reverse of expand_path: `${WORKSPACE}/…` inside the workspace folder,
+    `${HOME}/…` inside your home folder, otherwise the path as it is."""
+    for root, token in ((workspace, WORKSPACE_TOKEN), (Path.home(), HOME_TOKEN)):
+        if root is not None and path.is_absolute() and path.is_relative_to(root):
+            rest = path.relative_to(root).as_posix()
+            return token if rest == "." else f"{token}/{rest}"
+    return path.as_posix()
+
 
 # The AI steps guidance can be written for (see guidance.py).
 GUIDANCE_STEPS = ("suggest", "replies", "plan", "check", "agent", "conflicts", "ci")
@@ -100,7 +129,9 @@ class RepoConfig(BaseModel):
     guidance: dict[str, str] = Field(default_factory=dict)
 
     def model_post_init(self, _ctx) -> None:
-        self.path = self.path.expanduser()
+        # ${WORKSPACE} is expanded by Config, which knows the workspace folder.
+        if not str(self.path).startswith(WORKSPACE_TOKEN):
+            self.path = expand_path(self.path)
 
 
 class JiraConfig(BaseModel):
@@ -129,7 +160,7 @@ class Config(BaseModel):
     # never interpreted by a shell. Placeholders: {root} (worktree folder), {path} (absolute), {line}.
     editors: dict[str, list[str]] = Field(default_factory=lambda: dict(DEFAULT_EDITORS))
     # Where workspace setup clones repos: <workspace_dir>/<owner>/<repo>.
-    workspace_dir: Path = Path("~/Projects")
+    workspace_dir: Path = Path("${HOME}/projects")
     repos: dict[str, RepoConfig] = Field(default_factory=dict)
     llm: LLMConfig = Field(default_factory=LLMConfig)
     ai: AIConfig = Field(default_factory=AIConfig)
@@ -139,8 +170,23 @@ class Config(BaseModel):
     data_dir: Path = Path("~/.local/share/reviewr")
 
     def model_post_init(self, _ctx) -> None:
-        self.data_dir = self.data_dir.expanduser()
-        self.workspace_dir = self.workspace_dir.expanduser()
+        self.data_dir = expand_path(self.data_dir)
+        self.workspace_dir = expand_path(self.workspace_dir)
+        for repo in self.repos.values():
+            repo.path = expand_path(repo.path, self.workspace_dir)
+
+    @field_serializer("workspace_dir", "data_dir")
+    def _dump_dir(self, path: Path) -> str:
+        return collapse_path(path)
+
+    @field_serializer("repos")
+    def _dump_repos(self, repos: dict[str, RepoConfig]) -> dict[str, dict]:
+        out = {}
+        for slug, repo in repos.items():
+            data = repo.model_dump(mode="json")
+            data["path"] = collapse_path(repo.path, self.workspace_dir)
+            out[slug] = data
+        return out
 
     def repo_path(self, slug: str) -> Path:
         try:
@@ -148,7 +194,7 @@ class Config(BaseModel):
         except KeyError:
             raise LookupError(
                 f"{slug} isn't set up yet. Open one of its pull requests to set up the workspace, "
-                "or add its clone under Settings → Workspace."
+                "or add its clone under Settings → Repositories."
             ) from None
 
 

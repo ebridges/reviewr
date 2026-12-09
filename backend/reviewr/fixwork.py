@@ -323,7 +323,7 @@ def start_checks(store: Store, cfg: Config, pr: PullRequest, item_id: int) -> No
     """Run checks in a throwaway worktree: on the agent's patch, or on a copy of your
     uncommitted changes (your own worktree and its .venv/node_modules are left alone)."""
     if not cfg.repos[pr.ref.slug].checks:
-        raise ValueError(f'No checks are set up for {pr.ref.slug}. Add them under Settings → Workspace, or run workspace setup to detect them.')
+        raise ValueError(f'No checks are set up for {pr.ref.slug}. Add them under Settings → Repositories, or run workspace setup to detect them.')
     work = work_worktree(cfg, pr)
     store.update_state(pr.ref, lambda s: setattr(s.item(item_id), "checks_running", True))
     _submit(pr, item_id, _checks_job, store, cfg, pr, item_id, work)

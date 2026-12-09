@@ -4,7 +4,7 @@ how reviewr suggests decisions, drafts replies, plans, checks patches and edits 
 For a step (see config.GUIDANCE_STEPS), the text is assembled from, in order:
   1. reviewr's built-in guidance for the step (<step>.md in this folder)
   2. your guidance for every repo (Settings → Guidance)
-  3. your guidance for this repo (Settings → Workspace → the repo)
+  3. your guidance for this repo (Settings → Repositories → the repo)
   4. guidance committed in the repo: .reviewr/guidance/all.md and .reviewr/guidance/<step>.md
   5. the repo's own conventions for coding steps: CLAUDE.md or AGENTS.md at its root
 and, for the coding agent, a list of the repo's skills (.claude/skills/*/SKILL.md) that

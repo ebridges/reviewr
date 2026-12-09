@@ -187,3 +187,60 @@ def test_agent_loop_runs_tools_and_returns_errors_to_claude(tmp_path: Path, monk
     assert results[0]["is_error"] is False and results[1]["is_error"] is True
     assert "outside the repository" in results[1]["content"]
     assert "<guidance>" in fake.requests[0]["system"]  # built-in agent guidance is included
+
+
+# Paths in the settings file
+
+def test_paths_are_saved_relative_to_home_and_workspace(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert Config().workspace_dir == tmp_path / "projects"
+    cfg = Config(workspace_dir="${HOME}/code", data_dir="$HOME/.data",
+                 repos={"o/r": RepoConfig(path="${WORKSPACE}/o/r"), "x/y": RepoConfig(path="/srv/x/y")})
+    assert cfg.workspace_dir == tmp_path / "code" and cfg.data_dir == tmp_path / ".data"
+    assert cfg.repos["o/r"].path == tmp_path / "code" / "o" / "r"
+    saved = cfg.model_dump(mode="json")
+    assert saved["workspace_dir"] == "${HOME}/code" and saved["data_dir"] == "${HOME}/.data"
+    assert saved["repos"]["o/r"]["path"] == "${WORKSPACE}/o/r"
+    assert saved["repos"]["x/y"]["path"] == "/srv/x/y"
+    # An absolute path inside the workspace is written relative to it.
+    again = Config(workspace_dir=tmp_path / "code", repos={"o/r": RepoConfig(path=tmp_path / "code" / "o" / "r")})
+    assert again.model_dump(mode="json")["repos"]["o/r"]["path"] == "${WORKSPACE}/o/r"
+    assert Config.model_validate(saved) == cfg
+
+
+def test_changing_the_workspace_leaves_clones_where_they_are(tmp_path: Path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from reviewr.api import app
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    save_config(Config(workspace_dir=tmp_path / "old", repos={"o/r": RepoConfig(path=tmp_path / "old" / "o" / "r")}))
+    sent = load_config().model_dump(mode="json")
+    sent["workspace_dir"] = "${HOME}/new"
+    monkeypatch.setattr("reviewr.api.get_settings", lambda: {"ok": True})
+    assert TestClient(app).put("/api/settings/config", json=sent).status_code == 200
+    cfg = load_config()
+    assert cfg.workspace_dir == tmp_path / "new"
+    assert cfg.repos["o/r"].path == tmp_path / "old" / "o" / "r"
+
+
+def test_storage_check_survives_a_missing_clone(tmp_path: Path):
+    from datetime import UTC, datetime
+
+    from reviewr import cleanup
+    from reviewr.models import PRRef, PullRequest
+    from reviewr.store import Store
+
+    cfg = Config(data_dir=tmp_path / "data", repos={"o/r": RepoConfig(path=tmp_path / "gone")})
+    st = Store(tmp_path / "s.sqlite3")
+    st.put_pr(PullRequest(ref=PRRef(owner="o", repo="r", number=1), node_id="n", title="t", url="u", author="a",
+                          base_ref="main", head_ref="b", base_oid="0" * 40, head_oid="1" * 40, threads=[], reviews=[],
+                          issue_comments=[], fetched_at=datetime.now(UTC)))
+
+    class GH:
+        def query(self, name, **kw):
+            return {"repository": {"pullRequest": {"state": "OPEN"}}}
+
+    p = cleanup.plan(cfg, st, GH())
+    assert p.unknown_prs == ["o/r#1"] and p.open_prs == []
+    assert len(p.skipped) == 1 and p.skipped[0].startswith("o/r#1: ")

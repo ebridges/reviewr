@@ -12,12 +12,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from reviewr import (
     ai,
@@ -34,7 +34,16 @@ from reviewr import (
     workspace,
 )
 from reviewr.agent import agent_prompt
-from reviewr.config import GUIDANCE_STEPS, Config, load_config, save_config, settings_path
+from reviewr.config import (
+    GUIDANCE_STEPS,
+    Config,
+    collapse_path,
+    expand_path,
+    load_config,
+    save_config,
+    settings_path,
+    update_config,
+)
 from reviewr.editor import EditorError, open_in_editor
 from reviewr.github import GitHubClient, GitHubError, fetch_pull_request
 from reviewr.github.fetch import PR_LISTS, close_pull_request, list_pull_requests, set_draft
@@ -634,7 +643,7 @@ def post_jira(owner: str, repo: str, number: int, req: JiraRequest) -> ReviewSta
     """Create one Jira issue for deferred threads. This writes to Jira."""
     cfg = load_config()
     if not cfg.jira:
-        raise HTTPException(400, "Jira isn't set up. Add it under Settings → Jira.")
+        raise HTTPException(400, "Jira isn't set up. Add it under Settings → Issue tracking.")
     ref = _ref(owner, repo, number)
     pr = _load_pr(ref)
     state = store().get_state(ref)
@@ -1197,6 +1206,38 @@ def get_config() -> dict:
     }
 
 
+class RevealRequest(BaseModel):
+    location: Literal["workspace", "storage", "settings"]
+
+
+@app.post("/api/settings/reveal")
+def post_settings_reveal(req: RevealRequest) -> dict:
+    """Show one of reviewr's locations in the file manager (Finder on macOS)."""
+    cfg = load_config()
+    path = {"workspace": cfg.workspace_dir, "storage": cfg.data_dir, "settings": settings_path()}[req.location]
+    if not path.exists():
+        raise HTTPException(404, f"{collapse_path(path)} doesn't exist yet.")
+    opener = {"darwin": ["open", "-R"] if path.is_file() else ["open"], "win32": ["explorer"]}.get(sys.platform, ["xdg-open"])
+    try:
+        subprocess.Popen([*opener, str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        raise HTTPException(500, f"Couldn't open the folder: {e}") from e
+    return {"path": collapse_path(path)}
+
+
+class EditorRequest(BaseModel):
+    editor: str
+
+
+@app.put("/api/config/editor")
+def put_editor(req: EditorRequest) -> dict:
+    """Choose the editor files open in (the header switch and Settings → Editors)."""
+    if req.editor not in load_config().editors:
+        raise HTTPException(400, f"Unknown editor {req.editor!r}. Add it under Settings → Editors first.")
+    update_config(lambda c: setattr(c, "default_editor", req.editor))
+    return get_config()
+
+
 def _ant_profiles() -> list[str]:
     """Profiles saved by `ant auth login` (they're what the SDK signs in with)."""
     creds = Path(os.environ.get("ANTHROPIC_CONFIG_DIR") or Path.home() / ".config" / "anthropic") / "credentials"
@@ -1263,13 +1304,29 @@ def get_settings() -> dict:
         "guidance": {
             step: {"label": guidance.STEP_LABELS[step], "builtin": guidance.builtin(step)} for step in GUIDANCE_STEPS
         },
-        "settings_path": str(settings_path()),
+        "settings_path": collapse_path(settings_path()),
+        # Whether each editor's command is on PATH (opening fails without it).
+        "editors_found": {name: bool(argv) and shutil.which(argv[0]) is not None for name, argv in cfg.editors.items()},
     }
 
 
 @app.put("/api/settings/config")
-def put_settings_config(cfg: Config) -> dict:
-    """Save the settings. The whole configuration is sent; it's validated first."""
+def put_settings_config(body: Annotated[dict, Body()]) -> dict:
+    """Save the settings. The whole configuration is sent; it's validated first.
+
+    Clones written as ${WORKSPACE}/… stay where they are when the workspace folder
+    changes: they're read against the folder that was saved, then written relative to
+    the new one only if they're inside it."""
+    old_workspace = load_config().workspace_dir
+    repos = body.get("repos")
+    if isinstance(repos, dict):
+        for repo in repos.values():
+            if isinstance(repo, dict) and isinstance(repo.get("path"), str):
+                repo["path"] = str(expand_path(repo["path"], old_workspace))
+    try:
+        cfg = Config.model_validate(body)
+    except ValidationError as e:
+        raise HTTPException(422, e.errors(include_url=False, include_context=False)) from e
     save_config(cfg)
     return get_settings()
 
