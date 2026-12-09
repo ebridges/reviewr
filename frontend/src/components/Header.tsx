@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useRef, type ReactNode } from "react";
-import type { PRView } from "../api";
+import type { PRRef, PRView } from "../api";
 import { prHref, type Route } from "../lib";
 import { ciSteps, useCIStatus } from "../pages/CI";
 import { mergeStatus, mergeSteps, useBranchStatus, type WorkflowStep } from "../pages/Merge";
 import { BrandIcon } from "./Brand";
+import { CheckCircleIcon } from "./Icons";
 import { WorkingBar } from "./WorkingBar";
 
 export const STEPS = [
@@ -52,8 +53,37 @@ export function Header({ route, view }: { route: Route; view?: PRView }) {
   );
 }
 
-/** The bar below the header on a PR's pages: the workflow tracker, and `end` (the
- *  workspace drawer's toggles) at its right. */
+/** Where "Continue" goes from a review step, and whether this step's work is done.
+ *  Skips steps with nothing to do: once every thread is decided and none is Fix, Plan
+ *  and Fix are skipped; if nothing needs a reply either, the PR is done. Respond is
+ *  last, so it has none. Level 2 of the action hierarchy: outlined in the step bar, and
+ *  a filled button only in the page's "done" panel. */
+export function nextStep(page: string, ref: PRRef, view: PRView): { href: string; label: string; ready: boolean } | null {
+  const i = STEPS.findIndex((s) => s.page === page);
+  if (i < 0 || page === "respond") return null;
+  const { pr, state } = view;
+  const open = pr.threads.filter((t) => !t.is_resolved);
+  const decisions = open.map((t) => state.decisions[t.id]?.decision);
+  const allDecided = open.length > 0 && decisions.every(Boolean);
+  const fixIds = open.filter((t) => state.decisions[t.id]?.decision === "fix").map((t) => t.id);
+  const planned = new Set(state.plan.flatMap((w) => w.thread_ids));
+  const ready = {
+    overview: !!state.suggested_at || allDecided,
+    triage: allDecided,
+    plan: allDecided && state.plan.length > 0 && fixIds.every((id) => planned.has(id)),
+    fix: state.plan.length > 0 && state.plan.every((w) => w.status === "committed"),
+  }[page as "overview" | "triage" | "plan" | "fix"] ?? false;
+
+  if (allDecided && !fixIds.length && (page === "triage" || page === "plan")) {
+    return decisions.some((d) => d && d !== "no_action")
+      ? { href: prHref(ref, "respond"), label: "Continue to Respond", ready: true }
+      : { href: "#/", label: "Back to all pull requests", ready: true };
+  }
+  return { href: prHref(ref, STEPS[i + 1].page), label: `Continue to ${STEPS[i + 1].label}`, ready };
+}
+
+/** The bar below the header on a PR's pages: the workflow tracker, "Continue to …" for
+ *  the review steps, and `end` (the workspace drawer's toggles) at its right. */
 export function StepBar({ route, view, end }: { route: Route; view?: PRView; end?: ReactNode }) {
   const pr = view?.pr;
   const st = view?.state;
@@ -68,6 +98,7 @@ export function StepBar({ route, view, end }: { route: Route; view?: PRView; end
     <div className="step-bar">
       {route.ref && <WorkflowTracker route={route} counts={counts} base={pr?.base_ref ?? "main"} />}
       <span className="spacer" />
+      {route.ref && view && <ContinueLink step={nextStep(route.page, route.ref, view)} />}
       {end}
     </div>
   );
@@ -115,5 +146,31 @@ function WorkflowTracker({ route, counts, base }: { route: Route; counts: Record
         ))}
       </nav>
     </div>
+  );
+}
+
+/** "Continue to Plan" in the step bar: always outlined (it's never the view's main
+ *  action), with a green dot once this step's work is done. */
+function ContinueLink({ step }: { step: ReturnType<typeof nextStep> }) {
+  if (!step) return null;
+  return (
+    <a className={`btn sm continue${step.ready ? " ready" : ""}`} href={step.href}
+      title={step.ready ? "This step is done" : "You can move on before this step is done"}>
+      {step.ready && <span className="status-dot st-ok" aria-hidden="true" />}
+      {step.label} <span aria-hidden="true">→</span>
+    </a>
+  );
+}
+
+/** The panel a step shows when its work is done: what was done, and the one filled
+ *  "Continue to …" button in the view. */
+export function StepDone({ step, children }: { step: ReturnType<typeof nextStep>; children: ReactNode }) {
+  if (!step) return null;
+  return (
+    <section className="step-done" aria-label="Step done">
+      <CheckCircleIcon size={22} className="step-done-icon" />
+      <div className="grow min0">{children}</div>
+      <a className="btn primary" href={step.href}>{step.label} <span aria-hidden="true">→</span></a>
+    </section>
   );
 }

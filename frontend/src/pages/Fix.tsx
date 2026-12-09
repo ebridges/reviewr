@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { PRContext } from "../App";
 import { api, editsConflict, type PullRequest, type ReviewState, type Thread, type WorkItem } from "../api";
 import { ResultCard, useCheckoutDetails } from "../components/ResultCard";
+import { StepDone, nextStep } from "../components/Header";
 import { EditorIcon, editorLabel } from "../components/Brand";
 import { CheckRow } from "../components/ChecksPanel";
 import { ProposedFix, failedLabel } from "../components/ProposedFix";
@@ -30,8 +31,15 @@ export function Fix({ ctx, arg }: { ctx: PRContext; arg?: string }) {
     );
   }
   const item = state.plan.find((w) => String(w.id) === arg) ?? state.plan.find((w) => w.status !== "committed") ?? state.plan[0];
+  const allCommitted = state.plan.every((w) => w.status === "committed");
   return (
     <main className="page wide">
+      {allCommitted && (
+        <StepDone step={nextStep("fix", pr.ref, ctx.data!)}>
+          <strong>All {plural(state.plan.length, "work item")} committed.</strong>{" "}
+          <span className="muted">Respond pushes them with your replies.</span>
+        </StepDone>
+      )}
       <div className="fix-page">
         <FixTree ctx={ctx} current={item} />
         <ItemView key={`${item.id}-${item.mode}`} ctx={ctx} item={item} />
@@ -681,7 +689,7 @@ function CommittedCard({ ctx, item }: { ctx: PRContext; item: WorkItem }) {
         ? <>This work item is committed and on GitHub.</>
         : <>This work item is committed on your branch. <MiniStep label="Respond" icon={<ArrowUpIcon size={12} />} /> pushes it, together with your replies.</>}
       details={[...checkout, { label: "Commit", value: item.commit_sha }]}
-      actions={next && <a className="btn primary" href={prHref(pr.ref, "fix", String(next.id))}>Next: {next.title}</a>}
+      actions={next && <a className="btn primary" href={prHref(pr.ref, "fix", String(next.id))}>Go to {next.title} <span aria-hidden="true">→</span></a>}
     >
       <EditConflicts files={item.edit_conflicts} />
       {item.patch && <details className="small"><summary>The agent's patch</summary><DiffView text={item.patch} /></details>}

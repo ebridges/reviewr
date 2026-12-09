@@ -153,9 +153,10 @@ textarea.input { resize: vertical; }
 .steps { display: flex; gap: 6px; flex-wrap: wrap; }
 .step { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--fg-muted); font-size: 13px; background: var(--surface); }
 .step:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
-.step.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* You are here: bold and outlined in ink, not filled with accent (accent fill means "do this"). */
+.step.on { background: var(--surface-2); border: 1.5px solid var(--fg); color: var(--fg); font-weight: 600; }
 .num { display: inline-flex; width: 18px; height: 18px; border-radius: 50%; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; background: var(--border); color: var(--fg); }
-.step.on .num { background: #fff; color: var(--accent); }
+.step.on .num { background: var(--fg); color: var(--bg); }
 .banner { padding: 10px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); margin: 0 0 12px; font-size: 13px; }
 .banner.error { border-color: var(--error); }
 .banner.warn { border-color: var(--warn-border); background: var(--warn-bg); }
@@ -280,7 +281,6 @@ textarea.input { resize: vertical; }
 .step-sep { color: var(--fg-muted); font-size: 16px; line-height: 1; }
 .steps { align-items: center; }
 .step-sep { font-size: 18px; font-weight: 600; color: var(--fg); opacity: 0.55; padding: 0 2px; }
-.next-step { position: fixed; right: 24px; bottom: 20px; z-index: 10; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); }
 /* Room so the Next button never covers the last bit of a page. */
 .app { padding-bottom: 72px; }
 .empty-next { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
@@ -419,7 +419,6 @@ textarea.input { resize: vertical; }
    button needs is inside the page instead of under it. */
 .pr-main > .triage { margin-bottom: -72px; }
 .pr-main > .triage > .triage-main { padding-bottom: 92px; }
-.pr-body.ws-open .next-step { right: calc(360px + 24px); }
 
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--fg-muted); cursor: pointer; }
 .icon-btn:hover:not(:disabled) { color: var(--fg); background: var(--surface-2); }
@@ -665,7 +664,9 @@ button.queue-group:hover { color: var(--fg); }
 .thread-request { margin-top: 10px; padding: 12px 14px; border-left: 3px solid var(--border-strong); background: var(--surface-2); border-radius: 0 8px 8px 0; font-size: 14px; }
 .clamp-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .clamp-wrap > div { width: 100%; }
-.clamp { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+/* Cut text fades out, so a half-visible last line never looks like a rendering bug. */
+.clamp-box { overflow: hidden; }
+.clamp-box.cut { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); }
 .panel-head.column { flex-direction: column; align-items: flex-start; gap: 4px; }
 .same-list { display: flex; flex-direction: column; padding: 6px 0; }
 .same-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 12px; padding: 10px 18px; cursor: pointer; font-size: 14px; line-height: 1.4; }
@@ -1021,3 +1022,16 @@ body.resizing { cursor: col-resize; user-select: none; }
 .rail-pos { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--fg); line-height: 1.2; text-align: center; }
 .rail-pos span { display: block; font-weight: 500; color: var(--fg-muted); }
 .rail-glyph { color: var(--cat-ink, var(--cat)); }
+
+/* Action hierarchy (design system: "Actions").
+   1 Task action: the one filled button in the view. On Triage it's in the decision's colour.
+   2 Step transition: "Continue to …", outlined in the step bar; filled only in the step's done panel.
+   3 Location: the step pills, never filled with accent. */
+.btn.commit.primary { background: var(--dec, var(--accent)); border-color: var(--dec, var(--accent)); color: #fff; }
+.btn.commit.primary:hover:not(:disabled) { background: var(--dec-ink, var(--accent-hover)); border-color: var(--dec-ink, var(--accent-hover)); }
+.btn.commit:not(.primary) { border-color: var(--dec, var(--border-strong)); }
+.btn.continue { gap: 8px; white-space: nowrap; }
+.btn.continue.ready { border-color: var(--ok-border); }
+.btn.continue .status-dot { width: 8px; height: 8px; }
+.step-done { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 0 0 16px; padding: 14px 18px; border: 1px solid var(--ok-border); border-radius: 12px; background: var(--ok-bg); font-size: 14px; }
+.step-done-icon { flex: none; color: var(--ok-icon); }

@@ -17,7 +17,7 @@ export function Clamp({ lines = 4, children }: { lines?: number; children: React
   }, [open, children]);
   return (
     <div className="clamp-wrap">
-      <div ref={ref} className={open ? "" : "clamp"} style={open ? undefined : { WebkitLineClamp: lines, maxHeight: `${lines * 1.5}em` }}>
+      <div ref={ref} className={open ? "" : `clamp-box${cut ? " cut" : ""}`} style={open ? undefined : { maxHeight: `${lines * 1.5}em` }}>
         {children}
       </div>
       {(cut || open) && (

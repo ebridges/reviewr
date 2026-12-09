@@ -8,6 +8,7 @@ import {
   ArrowRightIcon, ArrowUpIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CommentIcon, InfoCircleIcon, LinkIcon, SparkleIcon,
   StaleGlyph,
 } from "../components/Icons";
+import { StepDone, nextStep } from "../components/Header";
 import { KeyHelp } from "../components/KeyHelp";
 import { PaneHandle, PaneToggle, Rail, RailButton, usePane, type Pane } from "../components/Pane";
 import { Clamp } from "../components/Clamp";
@@ -49,7 +50,9 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
   const open = useMemo(() => pr.threads.filter((t) => !t.is_resolved), [pr]);
   const prefix = usePathPrefix(open);
   const [view, setView] = useState<"card" | "list">((storageGet("reviewr:triageView") as "card" | "list") ?? "card");
-  const [show, setShow] = useState<Show>("undecided");
+  const [showChoice, setShow] = useState<Show>("undecided");
+  // With nothing left undecided, "Undecided" would be an empty list: show them all.
+  const show: Show = showChoice === "undecided" && open.every((t) => state.decisions[t.id]) ? "all" : showChoice;
   const groups = useMemo(() => groupThreads(open, state), [open, state]);
   const ordered = groups.flatMap((g) => g.threads);
   const selectedId = arg ? decodeURIComponent(arg) : ordered.find((t) => !state.decisions[t.id])?.id ?? ordered[0]?.id;
@@ -83,6 +86,9 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
   // with the open thread is always open, like a folded category keeps its open thread.
   const [openFiles, setOpenFiles] = useState<Set<string>>(new Set());
   const toggleFile = (k: string) => setOpenFiles((f) => { const n = new Set(f); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+
+  const allDecided = open.length > 0 && open.every((t) => state.decisions[t.id]);
+  const fixCount = open.filter((t) => state.decisions[t.id]?.decision === "fix").length;
 
   const noSuggestions = Object.keys(state.suggestions).length === 0;
   const [folded, setFolded] = useState<Set<string>>(new Set());
@@ -197,8 +203,14 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
       {!left.collapsed && <PaneHandle pane={left} side="left" label="Thread list width" />}
 
       <main className="triage-main">
+        {allDecided && (
+          <StepDone step={nextStep("triage", pr.ref, ctx.data!)}>
+            <strong>All {open.length} threads decided.</strong>{" "}
+            <span className="muted">{plural(fixCount, "becomes a work item", "become work items")}; you can still change any decision.</span>
+          </StepDone>
+        )}
         {view === "card" && selected && (
-          <ThreadCard key={selected.id} ctx={ctx} thread={selected} prefix={prefix} side={right}
+          <ThreadCard key={selected.id} ctx={ctx} thread={selected} prefix={prefix} side={right} stepDone={allDecided}
             position={{ n: ordered.findIndex((t) => t.id === selected.id) + 1, of: ordered.length }}
             onDone={() => {
               const n = nextUndecided(selected.id);
@@ -218,8 +230,8 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
 }
 
 
-function ThreadCard({ ctx, thread, prefix, side, position, onDone, onNav }: {
-  ctx: PRContext; thread: Thread; prefix: string; side: Pane; position: { n: number; of: number };
+function ThreadCard({ ctx, thread, prefix, side, stepDone, position, onDone, onNav }: {
+  ctx: PRContext; thread: Thread; prefix: string; side: Pane; stepDone: boolean; position: { n: number; of: number };
   onDone: () => void; onNav: (dir: number) => void;
 }) {
   const { pr, state } = ctx.data!;
@@ -377,13 +389,16 @@ function ThreadCard({ ctx, thread, prefix, side, position, onDone, onNav }: {
 
             <div className="decide-foot">
               <span className="muted small">
-                Thread {position.n} of {position.of} · <span className="kbd">Enter</span> accepts
+                Thread {position.n} of {position.of} · <span className="kbd">Enter</span> saves and moves on
                 {d && <> · <button className="link small" onClick={() => api.undecide(pr.ref, thread.id).then(ctx.setState)}>Clear decision</button></>}
               </span>
               <div className="row-wrap">
                 <button type="button" className="btn" onClick={onDone}>Skip</button>
-                <button type="button" className="btn primary" onClick={accept} disabled={!active || decide.isPending}>
-                  {decide.isPending ? "Saving…" : active ? `${decisionLabel(active)} and next` : "Choose a decision"}
+                {/* Level 1: the view's one filled button, in the decision's colour. Once every
+                    thread is decided, "Continue" above is the filled one and this is outlined. */}
+                <button type="button" className={`btn commit ${active ? `dec-${active}` : ""}${stepDone ? "" : " primary"}`}
+                  onClick={accept} disabled={!active || decide.isPending}>
+                  {decide.isPending ? "Saving…" : active ? `Save as ${decisionLabel(active)}` : "Choose a decision"}
                 </button>
               </div>
             </div>
@@ -400,14 +415,12 @@ function ThreadCard({ ctx, thread, prefix, side, position, onDone, onNav }: {
         )}
       </article>
 
-      {(replies.length > 0 || undecidedSimilar.length > 0) && (side.collapsed ? (
+      {(side.collapsed ? (
         <aside className="thread-side pane-right collapsed">
           <Rail label="Thread details">
             <PaneToggle pane={side} side="right" name="details" />
-            {replies.length > 0 && (
-              <RailButton label={`${replies.length} ${replies.length === 1 ? "reply" : "replies"}`} badge={replies.length}
-                onClick={() => openSide("conv-h")}><CommentIcon size={18} /></RailButton>
-            )}
+            <RailButton label={`${replies.length} ${replies.length === 1 ? "reply" : "replies"}`} badge={replies.length}
+              onClick={() => openSide("conv-h")}><CommentIcon size={18} /></RailButton>
             {undecidedSimilar.length > 0 && (
               <RailButton label={`Same request in ${undecidedSimilar.length} other ${undecidedSimilar.length === 1 ? "thread" : "threads"}`}
                 badge={undecidedSimilar.length} onClick={() => openSide("same-h")}><LinkIcon size={18} /></RailButton>
@@ -418,7 +431,7 @@ function ThreadCard({ ctx, thread, prefix, side, position, onDone, onNav }: {
       <aside className="stack thread-side pane-right" style={{ ["--pane-w" as string]: `${side.width}px` }}>
         <PaneHandle pane={side} side="right" label="Details width" />
         <div className="pane-right-head"><PaneToggle pane={side} side="right" name="details" /></div>
-        {replies.length > 0 && <Replies replies={replies} />}
+        <Replies replies={replies} />
         {undecidedSimilar.length > 0 && (
           <section className="panel" aria-labelledby="same-h">
             <div className="panel-head column">
@@ -830,6 +843,7 @@ function Replies({ replies }: { replies: ThreadComment[] }) {
     <section className="panel" aria-labelledby="conv-h">
       <div className="panel-head"><span className="num-lg">{replies.length}</span><h2 id="conv-h">{replies.length === 1 ? "Reply" : "Replies"}</h2></div>
       <div className="conv-list">
+        {replies.length === 0 && <p className="muted small">No replies yet.</p>}
         {!all && replies.length > 5 && (
           <button type="button" className="link small" onClick={() => setAll(true)}>Show all {replies.length}</button>
         )}

@@ -340,10 +340,10 @@ function ConflictTriage({ prRef, view }: { prRef: PRRef; view: MergeView }) {
         <span className="grow" />
         {firstOpen ? (
           <a className="btn primary" href={prHref(prRef, "merge", `resolve/${encodeURIComponent(firstOpen.id)}`)}>
-            Next: Resolve {plural(open.length, "conflict")} <span aria-hidden="true">→</span>
+            Resolve {plural(open.length, "conflict")} <span aria-hidden="true">→</span>
           </a>
         ) : (
-          <a className="btn primary" href={prHref(prRef, "merge", "finish")}>Next: Finish <span aria-hidden="true">→</span></a>
+          <a className="btn primary" href={prHref(prRef, "merge", "finish")}>Continue to Finish <span aria-hidden="true">→</span></a>
         )}
       </div>
     </main>
