@@ -20,7 +20,7 @@
 // it has loaded, and quits. Used to check that startup works. REVIEWR_SMOKE_ROUTE
 // (e.g. "#/pr/owner/repo/1/overview") picks the page to screenshot.
 
-const { app, BrowserWindow, dialog, nativeTheme, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, nativeTheme, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const net = require("node:net");
@@ -206,6 +206,33 @@ function createWindow(url, route = "") {
   return win;
 }
 
+// The standard menus, plus "Settings…" (⌘,) where macOS apps keep it: the app menu.
+// It opens Settings in the front window.
+function setMenu() {
+  const settings = {
+    label: "Settings…",
+    accelerator: "CmdOrCtrl+,",
+    click: () => {
+      const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+      if (win) win.webContents.executeJavaScript('location.hash = "#/settings"');
+    },
+  };
+  const mac = process.platform === "darwin";
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(mac ? [{
+      label: app.name,
+      submenu: [
+        { role: "about" }, { type: "separator" }, settings, { type: "separator" },
+        { role: "services" }, { type: "separator" },
+        { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" },
+      ],
+    }] : [{ label: "File", submenu: [settings, { type: "separator" }, { role: "quit" }] }]),
+    { role: "editMenu" },
+    { role: "viewMenu" },
+    { role: "windowMenu" },
+  ]));
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -222,6 +249,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     app.setName("reviewr");
+    setMenu();
     // From source, the Dock shows Electron's icon unless it's set, so set ours and follow
     // the system appearance. The packaged app leaves the Dock alone: macOS draws its icon
     // from the bundle, which on macOS 26 adapts to dark, clear and tinted by itself.
