@@ -448,8 +448,6 @@ export const api = {
   runChecks: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/checks`, send("POST")),
   createIssue: (r: PRRef, tracker: IssueTrackerId, threadIds?: string[]) =>
     call<ReviewState>(`${base(r)}/issue`, send("POST", { tracker, thread_ids: threadIds ?? null })),
-  createJira: (r: PRRef, threadIds?: string[]) =>
-    call<ReviewState>(`${base(r)}/jira`, send("POST", { thread_ids: threadIds ?? null })),
   config: () => call<AppConfig>("/api/config"),
   setEditor: (editor: string) => call<AppConfig>("/api/config/editor", send("PUT", { editor })),
   ai: () => call<AIStatus>("/api/ai"),

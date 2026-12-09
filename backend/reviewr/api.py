@@ -597,11 +597,7 @@ def post_commit_own(owner: str, repo: str, number: int, item_id: int, req: Commi
         raise HTTPException(409, str(e)) from e
 
 
-# Jira
-
-class JiraRequest(BaseModel):
-    thread_ids: list[str] | None = None  # None: deferred threads not already in an issue
-
+# Fixes for your own changes
 
 class OwnFixRequest(BaseModel):
     failure: str
@@ -638,6 +634,8 @@ def delete_own_fix(owner: str, repo: str, number: int, item_id: int) -> ReviewSt
     ref = _ref(owner, repo, number)
     return _plan_call(fixwork.discard_own_fix, store(), load_config(), _load_pr(ref), item_id)
 
+
+# Follow-up issues (Jira, GitHub Issues)
 
 class IssueRequest(BaseModel):
     tracker: Literal["jira", "github"] | None = None  # None: the one chosen in Settings
@@ -683,11 +681,6 @@ def post_issue(owner: str, repo: str, number: int, req: IssueRequest) -> ReviewS
 
     return store().update_state(ref, save)
 
-
-@app.post(PR + "/jira")
-def post_jira(owner: str, repo: str, number: int, req: JiraRequest) -> ReviewState:
-    """Create one Jira issue for deferred threads (kept for older pages; see /issue)."""
-    return post_issue(owner, repo, number, IssueRequest(tracker="jira", thread_ids=req.thread_ids))
 
 
 # Respond
