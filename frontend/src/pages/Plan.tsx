@@ -5,7 +5,7 @@ import { BrandIcon } from "../components/Brand";
 import { Markdown } from "../components/Markdown";
 import {
   ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CommitIcon, CopyIcon, CheckIcon, GripIcon, MergeIcon, PersonIcon, PlayIcon,
-  SparkleIcon,
+  SparkleIcon, TicketGlyph,
 } from "../components/Icons";
 import { DecisionKey, PathChip, SegmentBar, StatusDots, decisionSegments, itemProgress, threadLine } from "../components/Visual";
 import { api, type Decision, type PullRequest, type ReviewState, type Thread, type WorkItem } from "../api";
@@ -413,14 +413,22 @@ function FollowUpIssue({ ctx }: { ctx: PRContext }) {
             </div>
             <button className="btn" onClick={copy}>{copied ? <CheckIcon /> : <CopyIcon />}{copied ? "Copied" : "Copy as Markdown"}</button>
             <div className="or-line" aria-hidden="true"><span />or file it directly<span /></div>
-            {project ? (
-              <button className="btn" disabled={create.isPending}
-                onClick={() => { if (confirm(`Create a ${project} issue in Jira listing ${plural(deferred.length, "deferred thread")}?`)) create.mutate(); }}>
-                <BrandIcon name="atlassian" size={16} />{create.isPending ? "Creating…" : `Create in Jira (${project})`}
+            <div className="tracker-buttons">
+              {project ? (
+                <button className="btn" disabled={create.isPending}
+                  onClick={() => { if (confirm(`Create a ${project} issue in Jira listing ${plural(deferred.length, "deferred thread")}?`)) create.mutate(); }}>
+                  <BrandIcon name="atlassian" size={16} />{create.isPending ? "Creating…" : `Create in Jira (${project})`}
+                </button>
+              ) : (
+                <a className="btn dashed" href="#/settings"><BrandIcon name="atlassian" size={16} />Connect Jira</a>
+              )}
+              {/* TODO(linear): a Linear integration (settings, token, create issue) isn't built yet.
+                  This button is a placeholder until it is. */}
+              <button className="btn dashed todo" disabled title="The Linear integration isn't built yet"
+                aria-label="Connect Linear (not built yet)">
+                <TicketGlyph size={16} />Connect Linear<span className="todo-tag" aria-hidden="true">To do</span>
               </button>
-            ) : (
-              <a className="btn dashed" href="#/settings"><BrandIcon name="atlassian" size={16} />Connect Jira</a>
-            )}
+            </div>
             {create.error && <p className="error small">{(create.error as Error).message}</p>}
           </>
         )}
