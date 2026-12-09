@@ -119,8 +119,12 @@ function WorkPlan({ ctx, fixes }: { ctx: PRContext; fixes: number }) {
     });
   };
   const move = (id: number, to: number) => {
-    const order = items.map((w) => w.id).filter((x) => x !== id);
-    order.splice(Math.max(0, Math.min(order.length, to)), 0, id);
+    // Committed items are already in git: they stay first, in commit order, and can't move.
+    const pinned = items.filter((w) => w.status === "committed").map((w) => w.id);
+    if (pinned.includes(id)) return;
+    const rest = items.filter((w) => w.status !== "committed" && w.id !== id).map((w) => w.id);
+    rest.splice(Math.max(0, Math.min(rest.length, to - pinned.length)), 0, id);
+    const order = [...pinned, ...rest];
     if (order.every((x, i) => x === items[i].id)) return;
     // Show the new order right away; the server's copy replaces it. Only the latest
     // reorder's response is applied, so overlapping requests can't leave an older order.
@@ -276,8 +280,9 @@ function WorkItemRow({ ctx, item: w, index, prefix, selected, onSelect, expanded
       draggable={handle} onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; drag.onStart(); }}
       onDragEnd={() => { setHandle(false); drag.onEnd(); }} onDragOver={over} onDrop={(e) => { e.preventDefault(); drag.onDrop(); }}>
       <div className="wi-row">
-        <button type="button" className="wi-grip" aria-label={`Move “${w.title}” (arrow keys)`} title="Drag to reorder"
-          onMouseDown={() => setHandle(true)} onMouseUp={() => setHandle(false)} onKeyDown={onKey}>
+        <button type="button" className="wi-grip" aria-label={done ? `“${w.title}” is committed` : `Move “${w.title}” (arrow keys)`}
+          title={done ? "Committed: its place in the commit order is fixed" : "Drag to reorder"} disabled={done}
+          onMouseDown={() => setHandle(!done)} onMouseUp={() => setHandle(false)} onKeyDown={onKey}>
           <GripIcon />
         </button>
         <input type="checkbox" checked={selected} onChange={(e) => onSelect(e.target.checked)} aria-label={`Select ${w.title}`} />

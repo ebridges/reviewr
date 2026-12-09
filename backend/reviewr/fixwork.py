@@ -282,8 +282,7 @@ def accept_patch(store: Store, cfg: Config, pr: PullRequest, item_id: int, messa
     sha, _, conflicts = apply_patch_and_commit(cfg, pr, work, item.patch, message, allow_conflicts)
 
     def committed(s: ReviewState) -> None:
-        it = s.item(item_id)
-        it.status, it.commit_sha, it.edit_conflicts = "committed", sha, conflicts
+        s.mark_committed(item_id, sha).edit_conflicts = conflicts
 
     return store.update_state(pr.ref, committed)
 
@@ -381,8 +380,7 @@ def commit_own_changes(store: Store, cfg: Config, pr: PullRequest, item_id: int,
     sha = git.commit_paths(work_worktree(cfg, pr), message, [p for p in paths if p not in excluded])
 
     def committed(s: ReviewState) -> None:
-        it = s.item(item_id)
-        it.status, it.commit_sha = "committed", sha
+        s.mark_committed(item_id, sha)
 
     return store.update_state(pr.ref, committed)
 

@@ -497,26 +497,37 @@ def test_plan_reorder_and_merge():
     from reviewr.state import ReviewState, WorkItem
 
     s = ReviewState(plan=[
+        WorkItem(id=4, title="d", thread_ids=["T4"], status="committed"),
         WorkItem(id=1, title="a", thread_ids=["T1"]),
         WorkItem(id=2, title="b", thread_ids=["T2"], instruction="keep it small"),
         WorkItem(id=3, title="c", thread_ids=["T3", "T1"]),
-        WorkItem(id=4, title="d", thread_ids=["T4"], status="committed"),
     ])
-    s.reorder_plan([3, 1, 2, 4])
-    assert [w.id for w in s.plan] == [3, 1, 2, 4]
+    s.reorder_plan([4, 3, 1, 2])
+    assert [w.id for w in s.plan] == [4, 3, 1, 2]
     with pytest.raises(ValueError):
         s.reorder_plan([1, 2])
+    # Committed items are pinned first: moving one, or putting a pending item ahead of it, is rejected.
+    for order in ([3, 4, 1, 2], [3, 1, 2, 4]):
+        with pytest.raises(ValueError, match="Committed"):
+            s.reorder_plan(order)
+    assert [w.id for w in s.plan] == [4, 3, 1, 2]
 
     s.item(1).drafted_prompt = "old brief"  # a failed draft can leave a patch behind
     merged = s.merge_items([1, 3])
     assert merged.id == 3 and merged.title == "c" and merged.thread_ids == ["T3", "T1"]
-    assert [w.id for w in s.plan] == [3, 2, 4]
+    assert [w.id for w in s.plan] == [4, 3, 2]
     s.merge_items([2, 3], title="b and c")
-    assert [(w.id, w.title) for w in s.plan] == [(3, "b and c"), (4, "d")]
+    assert [(w.id, w.title) for w in s.plan] == [(4, "d"), (3, "b and c")]
     assert s.item(3).thread_ids == ["T3", "T1", "T2"] and s.item(3).instruction == "keep it small"
     assert s.item(3).drafted_prompt is None
     with pytest.raises(ValueError, match="drafted or committed"):
         s.merge_items([3, 4])
+
+    # Committing an item from further down moves it up, after the items committed before it.
+    s.plan.append(WorkItem(id=5, title="e", thread_ids=["T5"]))
+    s.mark_committed(5, "abc1234")
+    assert [w.id for w in s.plan] == [4, 5, 3]
+    assert s.item(5).status == "committed" and s.item(5).commit_sha == "abc1234"
 
 
 def test_github_issue_goes_to_the_pr_repo_with_labels():

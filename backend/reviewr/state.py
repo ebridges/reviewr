@@ -124,11 +124,25 @@ class ReviewState(BaseModel):
         return [tid for tid, d in self.decisions.items() if d.decision == "fix"]
 
     def reorder_plan(self, ids: list[int]) -> None:
-        """Put the work items in this order (the order they're drafted and committed in)."""
+        """Put the work items in this order (the order they're drafted and committed in).
+        Committed items are already in git, so they must stay first, in their commit order."""
         by_id = {w.id: w for w in self.plan}
         if sorted(ids) != sorted(by_id):
             raise ValueError("The new order must list every work item once.")
+        committed = [w.id for w in self.plan if w.status == "committed"]
+        if ids[:len(committed)] != committed:
+            raise ValueError("Committed work items can't be moved; they stay first, in the order they were committed.")
         self.plan = [by_id[i] for i in ids]
+
+    def mark_committed(self, item_id: int, sha: str) -> WorkItem:
+        """Record the item's commit and move it after the items committed before it, so
+        the plan's order matches the branch."""
+        it = self.item(item_id)
+        it.status, it.commit_sha = "committed", sha
+        rest = [w for w in self.plan if w.id != item_id]
+        self.plan = ([w for w in rest if w.status == "committed"] + [it]
+                     + [w for w in rest if w.status != "committed"])
+        return it
 
     def merge_items(self, ids: list[int], title: str | None = None) -> WorkItem:
         """Fold several work items into the first of them (in plan order), so they become
