@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState, type DragEvent, type KeyboardEvent } from "react";
+import { useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import type { PRContext } from "../App";
 import { BrandIcon } from "../components/Brand";
 import { Markdown } from "../components/Markdown";
@@ -83,6 +83,7 @@ function WorkPlan({ ctx, fixes }: { ctx: PRContext; fixes: number }) {
   const [dragId, setDragId] = useState<number | null>(null);
   const [dropId, setDropId] = useState<number | null>(null);
   const [error, setError] = useState<string>();
+  const orderSeq = useRef(0);
 
   const group = useMutation({
     mutationFn: () => api.plan(pr.ref),
@@ -121,9 +122,21 @@ function WorkPlan({ ctx, fixes }: { ctx: PRContext; fixes: number }) {
     const order = items.map((w) => w.id).filter((x) => x !== id);
     order.splice(Math.max(0, Math.min(order.length, to)), 0, id);
     if (order.every((x, i) => x === items[i].id)) return;
-    // Show the new order right away; the server's copy replaces it.
+    // Show the new order right away; the server's copy replaces it. Only the latest
+    // reorder's response is applied, so overlapping requests can't leave an older order.
+    const seq = ++orderSeq.current;
     ctx.setState({ ...state, plan: order.map((x) => items.find((w) => w.id === x)!) });
-    run(() => api.planOrder(pr.ref, order));
+    setError(undefined);
+    api.planOrder(pr.ref, order).then(
+      (st) => { if (seq === orderSeq.current) ctx.setState(st); },
+      (e) => {
+        if (seq !== orderSeq.current) return;
+        // Put the previous order back and reload, since the server may have changed meanwhile.
+        ctx.setState(state);
+        setError((e as Error).message);
+        void ctx.refetch();
+      },
+    );
   };
 
   const started = items.some((w) => w.status !== "pending");
