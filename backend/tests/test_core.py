@@ -594,7 +594,11 @@ def test_tests_are_chosen_by_the_lines_they_run():
     assert s.fallback and s.tests == ["tests/test_a.py"]
     # A line no test runs: none, and the note says so.
     s = covmap.select(cmap, {"pkg/a.py": {99}}, "", ["tests/test_a.py"])
-    assert s.tests == [] and "No test runs" in s.note
+    assert s.tests == [] and s.note == "No tests currently cover the 1 line this patch touches." and s.uncovered == 1
+    # Some lines covered, some not: both said.
+    s = covmap.select(cmap, {"pkg/a.py": {11, 98, 99}}, "", ["tests/test_a.py"])
+    assert s.tests == ["tests/test_a.py::test_y"]
+    assert s.note == "1 test runs the changed lines. No tests currently cover 2 of the 3 lines this patch touches."
 
 
 def test_covmap_plugin_records_which_test_runs_which_line(tmp_path: Path):

@@ -11,7 +11,7 @@ Rules, in order:
 - A changed line that only runs at import time (module level): every related test is
   selected, since all of them import it.
 - A changed line no test runs (new code, or code no test reaches): nothing is selected
-  for it, and the check says how many lines that is.
+  for it, and the check notes that no tests currently cover it, with how many lines.
 If the map can't be built (no `coverage` in the environment, the run errors), the
 check runs every related test file, as before, and says why.
 """
@@ -66,6 +66,8 @@ class Selection(BaseModel):
     tests: list[str]  # pytest node ids, or test files when `fallback`
     note: str
     fallback: bool = False
+    uncovered: int = 0  # changed lines no test runs
+    changed: int = 0  # changed lines considered
 
 
 def cache_path(data_dir: Path, slug: str, base: str, test_files: list[str]) -> Path:
@@ -106,11 +108,16 @@ def select(covmap: dict, changed: dict[str, set[int]], prefix: str, candidates: 
         return Selection(tests=candidates, fallback=True,
                          note="A changed line runs when the module is imported, so every related test runs.")
     if not picked:
-        return Selection(tests=[], note=f"No test runs the {total} changed line{'s' if total != 1 else ''}.")
-    note = f"{len(picked)} test{'s' if len(picked) != 1 else ''} run the changed lines"
+        return Selection(tests=[], uncovered=uncovered, changed=total,
+                         note=f"No tests currently cover the {_lines(total)} this patch touches.")
+    note = "1 test runs the changed lines." if len(picked) == 1 else f"{len(picked)} tests run the changed lines."
     if uncovered:
-        note += f"; {uncovered} changed line{'s' if uncovered != 1 else ''} no test runs"
-    return Selection(tests=sorted(picked), note=note + ".")
+        note += f" No tests currently cover {uncovered} of the {_lines(total)} this patch touches."
+    return Selection(tests=sorted(picked), note=note, uncovered=uncovered, changed=total)
+
+
+def _lines(n: int) -> str:
+    return f"{n} line{'s' if n != 1 else ''}"
 
 
 def load(path: Path) -> dict | None:

@@ -41,6 +41,9 @@ class CheckRun(BaseModel):
     duration_s: float = 0.0
     # How the tests were chosen ("3 tests run the changed lines"), shown beside the result.
     selection: str = ""
+    # Changed lines no test runs, of those considered: "No tests currently cover …".
+    uncovered_lines: int = 0
+    changed_lines: int = 0
 
 
 class CheckReport(BaseModel):
@@ -171,6 +174,7 @@ def _one(
 
     tests: list[str] = []
     selection = ""
+    coverage_gap: dict[str, int] = {}
     if check.kind == "test":
         if check.discover == "python":
             tests = _python_tests(cwd, rel_changed)
@@ -182,12 +186,13 @@ def _one(
         prefix = "" if check.cwd in ("", ".") else check.cwd.rstrip("/") + "/"
         tests = [t for t in tests if not _excluded(prefix + t, repo.exclude_tests)]
         if not tests:
-            return base.model_copy(update={"reason": "No tests found for these files.", "files": files})
+            return base.model_copy(update={"reason": "No tests currently cover the files this patch touches.", "files": files})
         if narrow is not None and check.discover == "python":
             chosen = narrow(check, clone, files, tests)
             selection = chosen.note
+            coverage_gap = {"uncovered_lines": chosen.uncovered, "changed_lines": chosen.changed}
             if not chosen.tests:
-                return base.model_copy(update={"reason": chosen.note, "files": files, "selection": chosen.note})
+                return base.model_copy(update={"reason": chosen.note, "files": files, "selection": chosen.note, **coverage_gap})
             tests = chosen.tests
         test_files = sorted({t.split("::")[0] for t in tests})
         if len(test_files) > check.max_tests:
@@ -217,6 +222,7 @@ def _one(
         name=check.name, kind=check.kind, status=status, reason=reason or _summary(output),
         command=" ".join(argv[:6]) + (" …" if len(argv) > 6 else ""),
         files=files, tests=tests, output=output, duration_s=round(secs, 1), selection=selection,
+        **coverage_gap,
     )
 
 

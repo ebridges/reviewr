@@ -97,6 +97,9 @@ export interface CheckRun {
   duration_s: number;
   /** How the tests were chosen, e.g. "3 tests run the changed lines". */
   selection?: string;
+  /** Changed lines no test runs, of those considered (tests chosen by line). */
+  uncovered_lines?: number;
+  changed_lines?: number;
 }
 
 export interface CheckReport { ran_at: string; scope: string[]; runs: CheckRun[] }

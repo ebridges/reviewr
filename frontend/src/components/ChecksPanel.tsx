@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { CheckRun } from "../api";
+import { StatusDot } from "./Visual";
 
 const STATUS: Record<CheckRun["status"], { label: string; cls: string; mark: string }> = {
   passed: { label: "Passed", cls: "ok", mark: "✓" },
@@ -25,6 +26,15 @@ export function CheckRow({ run }: { run: CheckRun }) {
       </div>
       {run.reason && <div className="muted tiny">{run.reason}</div>}
       {run.selection && run.selection !== run.reason && <div className="muted tiny">{run.selection}</div>}
+      {/* Untested lines need you: amber, whatever the tests that did run say. */}
+      {!!run.uncovered_lines && (
+        <StatusDot health={{
+          tone: "warn",
+          label: run.uncovered_lines === run.changed_lines
+            ? "No tests cover these changes"
+            : `No tests cover ${run.uncovered_lines} of ${run.changed_lines} changed lines`,
+        }} />
+      )}
       {(run.output || run.tests.length > 0) && (
         <button className="link tiny" onClick={() => setOpen(!open)}>{open ? "Hide details" : "Details"}</button>
       )}
