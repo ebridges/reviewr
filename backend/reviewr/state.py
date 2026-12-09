@@ -87,6 +87,9 @@ class WorkItem(BaseModel):
     agent_log: str = ""
     instruction: str = ""
     prompt: str | None = None  # your edited agent prompt; None means the generated default
+    # The prompt the current patch was drafted from; None when there's no agent patch (or
+    # it was drafted before reviewr recorded this).
+    drafted_prompt: str | None = None
     check_report: CheckReport | None = None
     checks_running: bool = False
     proposed_fix: ProposedFix | None = None
@@ -135,6 +138,7 @@ class ReviewState(BaseModel):
         keep.title = title or keep.title
         keep.instruction = "\n".join(w.instruction for w in items if w.instruction)
         keep.status, keep.patch, keep.error, keep.prompt, keep.checks = "pending", "", None, None, {}
+        keep.drafted_prompt = None
         keep.check_report = None
         self.plan = [w for w in self.plan if w.id == keep.id or w.id not in wanted]
         return keep

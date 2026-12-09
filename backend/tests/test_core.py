@@ -507,11 +507,13 @@ def test_plan_reorder_and_merge():
     with pytest.raises(ValueError):
         s.reorder_plan([1, 2])
 
+    s.item(1).drafted_prompt = "old brief"  # a failed draft can leave a patch behind
     merged = s.merge_items([1, 3])
     assert merged.id == 3 and merged.title == "c" and merged.thread_ids == ["T3", "T1"]
     assert [w.id for w in s.plan] == [3, 2, 4]
     s.merge_items([2, 3], title="b and c")
     assert [(w.id, w.title) for w in s.plan] == [(3, "b and c"), (4, "d")]
     assert s.item(3).thread_ids == ["T3", "T1", "T2"] and s.item(3).instruction == "keep it small"
+    assert s.item(3).drafted_prompt is None
     with pytest.raises(ValueError, match="drafted or committed"):
         s.merge_items([3, 4])

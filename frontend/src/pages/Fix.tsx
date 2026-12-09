@@ -388,16 +388,19 @@ function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }
     queryKey: ["prompt", pr.ref.number, item.id, item.prompt ?? "", item.instruction, item.thread_ids.join(",")],
     queryFn: () => api.itemPrompt(pr.ref, item.id),
   });
-  // Your edits to the brief. null: untouched, so the box shows the saved prompt, which is
-  // the one the current patch was drafted from. Kept while the item polls and refreshes.
+  // Your edits to the brief. null: untouched, so the box shows the saved prompt. Kept
+  // while the item polls and refreshes.
   const [text, setText] = useState<string | null>(null);
   const saved = promptQ.data?.prompt ?? "";
   const brief = text ?? saved;
-  const edited = text !== null && text !== saved;
+  // Compared with the prompt the current patch was drafted from, when the backend recorded
+  // it; otherwise (no draft yet, or an older item) with the saved prompt.
+  const edited = !!promptQ.data && brief !== (item.drafted_prompt ?? saved);
+  const unsaved = text !== null && text !== saved;
   const draft = useMutation({
     mutationFn: async () => {
       const d = promptQ.data;
-      if (d && edited) {
+      if (d && unsaved) {
         if (brief.trim() === d.default.trim()) await api.patchItem(pr.ref, item.id, { reset_prompt: true });
         else await api.patchItem(pr.ref, item.id, { prompt: brief });
       }
@@ -439,7 +442,7 @@ function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }
           <div className="brief-bar">
             <span className={`brief-sync ${sync.cls}`} role="status">{sync.icon}{sync.text}</span>
             <span className="row-wrap tight-6">
-              {edited && <button className="link small" onClick={() => setText(null)}>Undo edits</button>}
+              {edited && <button className="link small" onClick={() => setText(item.drafted_prompt ?? null)}>Undo edits</button>}
               <button className={`btn sm ${primary ? "primary" : ""}`} onClick={() => draft.mutate()}
                 disabled={drafting || draft.isPending || !promptQ.data || !brief.trim()}>
                 <SparkleIcon />{draft.isPending ? "Starting…" : item.status === "pending" ? "Draft with agent" : "Redraft"}

@@ -78,6 +78,8 @@ export interface WorkItem {
   agent_log: string;
   instruction: string;
   prompt: string | null;
+  /** The prompt the current patch was drafted from; null without a patch, or for older items. */
+  drafted_prompt: string | null;
   check_report: CheckReport | null;
   checks_running: boolean;
   proposed_fix: ProposedFixData | null;

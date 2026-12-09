@@ -219,6 +219,7 @@ def start_draft(store: Store, cfg: Config, pr: PullRequest, item_id: int) -> Non
     def mark(s: ReviewState) -> None:
         item = s.item(item_id)
         item.status, item.error, item.patch, item.checks = "drafting", None, "", {}
+        item.drafted_prompt = None
         item.check_report, item.checks_running = None, False
 
     store.update_state(pr.ref, mark)
@@ -232,13 +233,15 @@ def _draft_job(store: Store, cfg: Config, pr: PullRequest, item_id: int, work: P
         state = store.get_state(pr.ref)
         item = state.item(item_id)
         git.create_draft_worktree(repo_cfg.path, draft, git.head_sha(work))
-        agent_log = run_agent(draft, prompt_for(pr, state, item), cfg.llm.model, pr.ref.slug)
+        prompt = prompt_for(pr, state, item)
+        agent_log = run_agent(draft, prompt, cfg.llm.model, pr.ref.slug)
         patch = git.working_diff(draft, exclude=envs.provided_paths(repo_cfg))
         thread_checks = check_patch(pr, item.thread_ids, patch, cfg.llm)
 
         def drafted(s: ReviewState) -> None:
             it = s.item(item_id)
             it.patch, it.checks, it.agent_log, it.checks_running = patch, thread_checks, agent_log, True
+            it.drafted_prompt = prompt  # what "Patch below matches this brief" compares with
 
         store.update_state(pr.ref, drafted)
         try:
@@ -304,6 +307,7 @@ def adjust_patch(store: Store, cfg: Config, pr: PullRequest, item_id: int) -> Re
     def yours(s: ReviewState) -> None:
         it = s.item(item_id)
         it.mode, it.status, it.patch, it.checks, it.check_report = "me", "pending", "", {}, None
+        it.drafted_prompt = None
 
     return store.update_state(pr.ref, yours)
 

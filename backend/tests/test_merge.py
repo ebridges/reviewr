@@ -489,3 +489,67 @@ def test_adjust_takes_the_agents_patch_into_your_checkout(setup, tmp_path):
     assert (item.mode, item.status, item.patch) == ("me", "pending", "")
     with pytest.raises(ValueError, match="no agent patch"):
         fixwork.adjust_patch(st, cfg, pr, 1)
+
+
+def test_draft_records_its_prompt_and_clearing_the_patch_clears_it(setup, monkeypatch, tmp_path):
+    """Fix page: "Patch below matches this brief" compares with the prompt the patch came from."""
+    from reviewr import fixwork
+    from reviewr.state import WorkItem
+    from reviewr.store import Store
+
+    cfg, pr, _clone = setup
+    st = Store(tmp_path / "s.sqlite3")
+    st.update_state(pr.ref, lambda s: s.plan.append(WorkItem(id=1, title="Make a 3", thread_ids=[], prompt="set a to 3")))
+    seen = []
+
+    def agent(worktree, prompt, model, slug=None):
+        seen.append(prompt)
+        (Path(worktree) / "same.py").write_text("a = 3\n")
+        return "Set a to 3."
+
+    monkeypatch.setattr(fixwork, "run_agent", agent)
+    monkeypatch.setattr(fixwork, "check_patch", lambda *a, **k: {})
+
+    def wait():
+        for _ in range(200):
+            item = st.get_state(pr.ref).item(1)
+            if item.status != "drafting":
+                return item
+            time.sleep(0.05)
+        raise AssertionError("the draft didn't finish")
+
+    fixwork.start_draft(st, cfg, pr, 1)
+    item = wait()
+    assert item.status == "ready" and "+a = 3" in item.patch
+    assert item.drafted_prompt == "set a to 3" == seen[0]
+
+    # Editing the brief doesn't change what the patch was drafted from.
+    st.update_state(pr.ref, lambda s: setattr(s.item(1), "prompt", "set a to 4"))
+    assert st.get_state(pr.ref).item(1).drafted_prompt == "set a to 3"
+
+    # Redrafting clears it while the old patch is gone, then records the new prompt.
+    started = []
+    monkeypatch.setattr(fixwork, "_submit", lambda *a: started.append(a))
+    fixwork.start_draft(st, cfg, pr, 1)
+    item = st.get_state(pr.ref).item(1)
+    assert (item.patch, item.drafted_prompt) == ("", None)
+
+    # Adjust in editor takes the patch away, and the prompt with it.
+    def drafted(s):
+        it = s.item(1)
+        it.status, it.patch, it.drafted_prompt = "ready", patch_for_same(), "x"
+
+    st.update_state(pr.ref, drafted)
+    fixwork.adjust_patch(st, cfg, pr, 1)
+    assert st.get_state(pr.ref).item(1).drafted_prompt is None
+
+
+def patch_for_same() -> str:
+    return "diff --git a/same.py b/same.py\n--- a/same.py\n+++ b/same.py\n@@ -1 +1 @@\n-a = 2\n+a = 3\n"
+
+
+def test_old_state_without_drafted_prompt_loads():
+    from reviewr.state import ReviewState
+
+    s = ReviewState.model_validate_json('{"plan": [{"id": 1, "title": "x", "thread_ids": [], "status": "ready", "patch": "p"}]}')
+    assert s.item(1).drafted_prompt is None
