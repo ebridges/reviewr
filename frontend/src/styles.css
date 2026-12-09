@@ -189,7 +189,7 @@ textarea.input { resize: vertical; }
 .bar span { display: block; height: 8px; background: var(--fg-muted); border-radius: 4px; }
 
 /* Triage */
-.triage { display: flex; flex-wrap: wrap; flex: 1; min-height: 0; }
+.triage { display: flex; flex: 1; min-height: 0; }
 .queue { flex: 1 1 280px; max-width: 340px; background: var(--surface); border-right: 1px solid var(--border); padding: 10px 0; max-height: calc(100vh - var(--topbar-h, 57px)); overflow-y: auto; position: sticky; top: var(--topbar-h, 57px); }
 .queue-controls { display: flex; gap: 8px; padding: 4px 14px 10px; flex-wrap: wrap; align-items: center; }
 .queue-group { display: flex; align-items: center; gap: 8px; padding: 10px 14px 4px; font-size: 11px; font-weight: 600; color: var(--fg-muted); text-transform: uppercase; letter-spacing: 0.04em; }
@@ -962,3 +962,49 @@ textarea.brief-text:focus { outline: 2px solid var(--accent); outline-offset: -2
 .settings .builtin { font-weight: 400; }
 .settings .builtin[open] { flex-basis: 100%; }
 @media (max-width: 900px) { .settings-side { display: none; } }
+
+/* Resizable, foldable side columns (Pane.tsx). The centre takes what's left, and the
+   right column moves under the card when the centre gets narrow. */
+body.resizing { cursor: col-resize; user-select: none; }
+.pane-handle { flex: none; width: 9px; margin: 0 -4px; position: relative; z-index: 3; cursor: col-resize; touch-action: none; }
+.pane-handle::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 3px; border-radius: 2px; background: transparent; }
+.pane-handle:hover::after, .pane-handle.dragging::after, .pane-handle:focus-visible::after { background: var(--accent); }
+.pane-handle:focus-visible { outline: none; }
+.pane-handle.right { position: absolute; top: 0; bottom: 0; left: -15px; margin: 0; }
+
+.triage > .queue.pane-left { flex: none; width: min(var(--pane-w, 300px), 40vw); max-width: none; }
+.triage > .queue.pane-left.collapsed { width: 56px; padding: 6px 0; }
+.queue-controls .pane-toggle { margin-left: auto; }
+.triage > .triage-main { flex: 1 1 0; min-width: 0; container-type: inline-size; }
+.triage-card-wrap > .thread-main { flex: 1 1 480px; container-type: inline-size; }
+.triage-card-wrap > aside.pane-right { position: relative; align-self: stretch; flex: 0 0 min(var(--pane-w, 340px), calc(100cqw - 520px)); max-width: none; }
+.triage-card-wrap > aside.pane-right.collapsed { flex: 0 0 52px; align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.pane-right-head { display: flex; justify-content: flex-end; margin: -6px 0 -4px; }
+@container (max-width: 860px) {
+  .triage-card-wrap > aside.pane-right { flex-basis: 100%; align-self: auto; }
+  .triage-card-wrap > aside.pane-right.collapsed { flex-basis: auto; }
+  .pane-right .pane-handle { display: none; }
+  .pane-right.collapsed .rail { flex-direction: row; padding: 4px 6px; }
+}
+
+.rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0; }
+.rail-group { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; padding: 2px 0; }
+.rail-group + .rail-group { margin-top: 6px; }
+.rail-group::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 4px; width: 3px; border-radius: 2px; background: var(--cat); }
+.rail-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--fg-muted); cursor: pointer; }
+.rail-btn:hover { background: var(--surface-2); color: var(--fg); }
+.rail-btn.on { background: var(--sel); }
+.rail-btn:focus-visible, .pane-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rail-btn .dec-key { width: 20px; height: 20px; font-size: 10.5px; }
+.rail-btn .cat-dot { width: 9px; height: 9px; }
+.rail-badge { position: absolute; top: -3px; right: -3px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+/* The card itself adapts to its own width, so a wide side column never squeezes it. */
+@container (max-width: 640px) {
+  .thread-main .dec-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 760px) {
+  .thread-main .dec-btn .suggested-tag { font-size: 0; gap: 0; }
+  .thread-main .dec-btn .suggested-tag svg { width: 14px; height: 14px; }
+}
+.triage > .queue .queue-controls { flex-wrap: nowrap; }
+.triage > .queue .queue-controls select { min-width: 0; }

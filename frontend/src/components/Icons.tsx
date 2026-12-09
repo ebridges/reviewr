@@ -87,3 +87,4 @@ export const XIcon = (p: P) => <Icon size={14} strokeWidth={2.5} {...p}><path d=
 export const LockIcon = (p: P) => <Icon size={14} {...p}><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></Icon>;
 export const SettingsFileIcon = (p: P) => <Icon size={16} {...p}><path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4" /><path d="M9 13h6" /><path d="M9 17h4" /></Icon>;
 export const PlusIcon = (p: P) => <Icon size={14} strokeWidth={2.5} {...p}><path d="M12 5v14" /><path d="M5 12h14" /></Icon>;
+export const PanelLeftIcon = (p: P) => <Icon size={18} {...p}><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 3v18" /></Icon>;

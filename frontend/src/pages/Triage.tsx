@@ -4,8 +4,9 @@ import type { PRContext } from "../App";
 import { ApiError, api, type Decision, type ReviewState, type StaleTrace, type Thread } from "../api";
 import { DiffView, Snippet } from "../components/Code";
 import { GitHubLink, OpenInEditor } from "../components/Brand";
-import { ArrowRightIcon, ArrowUpIcon, CommentIcon, InfoCircleIcon, SparkleIcon, StaleGlyph } from "../components/Icons";
+import { ArrowRightIcon, ArrowUpIcon, CommentIcon, InfoCircleIcon, LinkIcon, SparkleIcon, StaleGlyph } from "../components/Icons";
 import { KeyHelp } from "../components/KeyHelp";
+import { PaneHandle, PaneToggle, Rail, RailButton, usePane, type Pane } from "../components/Pane";
 import { Clamp } from "../components/Clamp";
 import { Markdown } from "../components/Markdown";
 import {
@@ -63,6 +64,9 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
     return [...ordered.slice(i + 1), ...ordered.slice(0, i)].find((t) => !state.decisions[t.id] && t.id !== after);
   };
 
+  const left = usePane("triage-queue", 300, 200, 520);
+  const right = usePane("triage-side", 340, 260, 600);
+
   const noSuggestions = Object.keys(state.suggestions).length === 0;
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const toggleQueue = (k: string) => {
@@ -73,17 +77,41 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
 
   return (
     <div className="triage">
-      <aside className="queue" aria-label="Thread queue">
+      <aside className={`queue pane-left${left.collapsed ? " collapsed" : ""}`} aria-label="Thread queue"
+        style={left.collapsed ? undefined : { ["--pane-w" as string]: `${left.width}px` }}>
+        {left.collapsed ? (
+          <Rail label="Threads">
+            <PaneToggle pane={left} side="left" name="threads" />
+            {groups.map((g) => {
+              const rows = g.threads.filter(visible);
+              if (!rows.length) return null;
+              return (
+                <div key={g.key} className={`rail-group tc-${g.key}`} title={CATEGORY[g.key].label}>
+                  {rows.map((t) => {
+                    const d = state.decisions[t.id];
+                    return (
+                      <RailButton key={t.id} label={threadTitle(t, state)} current={t.id === selected?.id && view === "card"}
+                        onClick={() => { setViewSaved("card"); select(t.id); }}>
+                        {d ? <DecisionKey decision={d.decision} look="chosen" /> : <span className="cat-dot" aria-hidden="true" />}
+                      </RailButton>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </Rail>
+        ) : (<>
         <div className="queue-controls">
           <div className="seg" role="group" aria-label="View">
             <button className={view === "card" ? "on" : ""} aria-pressed={view === "card"} onClick={() => setViewSaved("card")}>Card</button>
             <button className={view === "list" ? "on" : ""} aria-pressed={view === "list"} onClick={() => setViewSaved("list")}>List</button>
           </div>
-          <select className="input" value={show} onChange={(e) => setShow(e.target.value as Show)} aria-label="Show">
+          <select className="input grow" value={show} onChange={(e) => setShow(e.target.value as Show)} aria-label="Show">
             <option value="undecided">Undecided ({open.filter((t) => !state.decisions[t.id]).length})</option>
             <option value="all">All ({open.length})</option>
             <option value="decided">Decided ({open.filter((t) => state.decisions[t.id]).length})</option>
           </select>
+          <PaneToggle pane={left} side="left" name="threads" />
         </div>
         {noSuggestions && (
           <div className="pad">
@@ -119,11 +147,13 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
             </div>
           );
         })}
+        </>)}
       </aside>
+      {!left.collapsed && <PaneHandle pane={left} side="left" label="Thread list width" />}
 
       <main className="triage-main">
         {view === "card" && selected && (
-          <ThreadCard key={selected.id} ctx={ctx} thread={selected} prefix={prefix}
+          <ThreadCard key={selected.id} ctx={ctx} thread={selected} prefix={prefix} side={right}
             position={{ n: ordered.findIndex((t) => t.id === selected.id) + 1, of: ordered.length }}
             onDone={() => {
               const n = nextUndecided(selected.id);
@@ -143,8 +173,8 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
 }
 
 
-function ThreadCard({ ctx, thread, prefix, position, onDone, onNav }: {
-  ctx: PRContext; thread: Thread; prefix: string; position: { n: number; of: number };
+function ThreadCard({ ctx, thread, prefix, side, position, onDone, onNav }: {
+  ctx: PRContext; thread: Thread; prefix: string; side: Pane; position: { n: number; of: number };
   onDone: () => void; onNav: (dir: number) => void;
 }) {
   const { pr, state } = ctx.data!;
@@ -221,6 +251,11 @@ function ThreadCard({ ctx, thread, prefix, position, onDone, onNav }: {
   const saveNote = () => { if (d && note !== d.note) api.patchDecision(pr.ref, thread.id, { note }).then(ctx.setState); };
   const reviewer = thread.comments[0]?.author ?? "the reviewer";
   const [first, ...replies] = thread.comments;
+  // From the rail: open the details and bring that panel into view.
+  const openSide = (headingId: string) => {
+    side.setCollapsed(false);
+    requestAnimationFrame(() => document.getElementById(headingId)?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+  };
 
   return (
     <div className="triage-card-wrap">
@@ -320,7 +355,24 @@ function ThreadCard({ ctx, thread, prefix, position, onDone, onNav }: {
         )}
       </article>
 
-      <aside className="stack thread-side">
+      {(replies.length > 0 || undecidedSimilar.length > 0) && (side.collapsed ? (
+        <aside className="thread-side pane-right collapsed">
+          <Rail label="Thread details">
+            <PaneToggle pane={side} side="right" name="details" />
+            {replies.length > 0 && (
+              <RailButton label={`${replies.length} ${replies.length === 1 ? "reply" : "replies"}`} badge={replies.length}
+                onClick={() => openSide("conv-h")}><CommentIcon size={18} /></RailButton>
+            )}
+            {undecidedSimilar.length > 0 && (
+              <RailButton label={`Same request in ${undecidedSimilar.length} other ${undecidedSimilar.length === 1 ? "thread" : "threads"}`}
+                badge={undecidedSimilar.length} onClick={() => openSide("same-h")}><LinkIcon size={18} /></RailButton>
+            )}
+          </Rail>
+        </aside>
+      ) : (
+      <aside className="stack thread-side pane-right" style={{ ["--pane-w" as string]: `${side.width}px` }}>
+        <PaneHandle pane={side} side="right" label="Details width" />
+        <div className="pane-right-head"><PaneToggle pane={side} side="right" name="details" /></div>
         {replies.length > 0 && <Replies replies={replies} />}
         {undecidedSimilar.length > 0 && (
           <section className="panel" aria-labelledby="same-h">
@@ -353,6 +405,7 @@ function ThreadCard({ ctx, thread, prefix, position, onDone, onNav }: {
           </section>
         )}
       </aside>
+      ))}
     </div>
   );
 }
