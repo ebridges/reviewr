@@ -144,6 +144,8 @@ function WorkPlan({ ctx, fixes }: { ctx: PRContext; fixes: number }) {
   const meItems = items.filter((w) => w.mode === "me" && w.status !== "committed");
   const toDraft = items.filter((w) => w.mode === "agent" && (w.status === "pending" || w.status === "failed")).length;
   const sel = items.filter((w) => selected.has(w.id));
+  // Committed and drafting items keep who does them.
+  const selMovable = sel.filter((w) => w.status !== "committed" && w.status !== "drafting").map((w) => w.id);
   const canMerge = sel.length > 1 && sel.every((w) => w.status === "pending" || w.status === "failed");
   const allSelected = items.length > 0 && sel.length === items.length;
   const shown = showAll ? items : items.slice(0, SHOW_ITEMS);
@@ -193,10 +195,10 @@ function WorkPlan({ ctx, fixes }: { ctx: PRContext; fixes: number }) {
             </label>
             {sel.length > 0 && (
               <div className="row-wrap tight-6">
-                <button className="btn sm" onClick={() => { setMode(sel.map((w) => w.id), "agent"); setSelected(new Set()); }}>
+                <button className="btn sm" disabled={!selMovable.length} onClick={() => { setMode(selMovable, "agent"); setSelected(new Set()); }}>
                   <SparkleIcon className="accent-icon" />Agent drafts
                 </button>
-                <button className="btn sm" onClick={() => { setMode(sel.map((w) => w.id), "me"); setSelected(new Set()); }}>
+                <button className="btn sm" disabled={!selMovable.length} onClick={() => { setMode(selMovable, "me"); setSelected(new Set()); }}>
                   <PersonIcon size={14} />I'll do these
                 </button>
                 <button className="btn sm" onClick={mergeSelected} disabled={!canMerge}
@@ -263,6 +265,7 @@ function WorkItemRow({ ctx, item: w, index, prefix, selected, onSelect, expanded
   const threads = w.thread_ids.map((id) => pr.threads.find((t) => t.id === id)).filter((t): t is Thread => !!t);
   const files = [...new Set(threads.map((t) => t.path.split("/").pop()))].join(", ");
   const done = w.status === "committed";
+  const locked = done || w.status === "drafting";
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "ArrowUp") { e.preventDefault(); onMove(index - 1); }
     else if (e.key === "ArrowDown") { e.preventDefault(); onMove(index + 1); }
@@ -293,10 +296,10 @@ function WorkItemRow({ ctx, item: w, index, prefix, selected, onSelect, expanded
           </div>
         </div>
         <div className="seg who" role="group" aria-label={`Who does ${w.title}`}>
-          <button type="button" className={w.mode === "agent" ? "on" : ""} aria-pressed={w.mode === "agent"} disabled={done} onClick={() => onMode("agent")}>
+          <button type="button" className={w.mode === "agent" ? "on" : ""} aria-pressed={w.mode === "agent"} disabled={locked} onClick={() => onMode("agent")}>
             <SparkleIcon size={13} />Agent
           </button>
-          <button type="button" className={w.mode === "me" ? "on" : ""} aria-pressed={w.mode === "me"} disabled={done} onClick={() => onMode("me")}>
+          <button type="button" className={w.mode === "me" ? "on" : ""} aria-pressed={w.mode === "me"} disabled={locked} onClick={() => onMode("me")}>
             <PersonIcon />Me
           </button>
         </div>

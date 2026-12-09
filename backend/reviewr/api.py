@@ -363,7 +363,9 @@ class ItemPatch(BaseModel):
 def patch_item(owner: str, repo: str, number: int, item_id: int, req: ItemPatch) -> ReviewState:
     def save(s: ReviewState) -> None:
         item = s.item(item_id)
-        if req.mode in ("agent", "me"):
+        if req.mode in ("agent", "me") and req.mode != item.mode:
+            if item.status in ("committed", "drafting"):
+                raise ValueError(f"This work item is {item.status}; who does it can't change now.")
             item.mode = req.mode
         if req.title:
             item.title = req.title
@@ -374,7 +376,10 @@ def patch_item(owner: str, repo: str, number: int, item_id: int, req: ItemPatch)
         elif req.prompt is not None:
             item.prompt = req.prompt if req.prompt.strip() else None
 
-    return store().update_state(_ref(owner, repo, number), save)
+    try:
+        return store().update_state(_ref(owner, repo, number), save)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
 
 
 @app.get(PR + "/plan/{item_id}/prompt")
