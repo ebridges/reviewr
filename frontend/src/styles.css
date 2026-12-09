@@ -876,14 +876,11 @@ a.wi-thread:hover { text-decoration: none; border-color: var(--accent-soft-borde
 textarea.brief-text { display: block; width: 100%; border: 0; resize: vertical; color: var(--fg); background: var(--surface); font: inherit; font-family: var(--mono); font-size: 13px; line-height: 1.6; }
 textarea.brief-text:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
 .brief-sync.edited { color: var(--accent); }
-.tracker-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.tracker-buttons .btn { padding: 0 10px; }
 .btn.todo:disabled { opacity: 1; color: var(--fg-muted); cursor: not-allowed; border-color: var(--border-strong); }
 .todo-tag { height: 18px; padding: 0 6px; border-radius: 9px; background: var(--hint-bg); border: 1px dashed var(--hint-border); color: var(--hint-fg); font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; }
 .btn.todo { position: relative; }
 .btn.todo .todo-tag { position: absolute; top: -9px; right: -6px; }
 .btn > svg, .btn > img { flex: none; }
-.tracker-buttons .btn { min-width: 0; overflow: visible; }
 
 /* Settings: sections, exclusive choices, locations */
 .settings { max-width: 1180px; }
@@ -1039,3 +1036,5 @@ body.resizing { cursor: col-resize; user-select: none; }
 .btn.continue .status-dot { width: 8px; height: 8px; }
 .step-done { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 0 0 16px; padding: 14px 18px; border: 1px solid var(--ok-border); border-radius: 12px; background: var(--ok-bg); font-size: 14px; }
 .step-done-icon { flex: none; color: var(--ok-icon); }
+.tracker-btn { justify-content: center; min-width: 0; }
+.tracker-target { text-align: center; margin-top: -4px; }

@@ -5,7 +5,7 @@ import { BrandIcon } from "../components/Brand";
 import { Markdown } from "../components/Markdown";
 import {
   ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CommitIcon, CopyIcon, CheckIcon, GripIcon, MergeIcon, PersonIcon, PlayIcon,
-  SparkleIcon, TicketGlyph,
+  SparkleIcon,
 } from "../components/Icons";
 import { DecisionKey, PathChip, SegmentBar, StatusDots, decisionSegments, itemProgress, threadLine } from "../components/Visual";
 import { api, type Decision, type IssueTrackerId, type PullRequest, type ReviewState, type Thread, type WorkItem } from "../api";
@@ -381,10 +381,11 @@ function FollowUpIssue({ ctx }: { ctx: PRContext }) {
     },
     onSuccess: ctx.setState,
   });
-  const trackers = config.data?.issue_trackers ?? [];
-  const has = (id: IssueTrackerId) => trackers.some((t) => t.id === id);
-  const where = (t: (typeof trackers)[number]) =>
-    t.id === "jira" ? `Create in Jira (${t.target})` : `Create in GitHub Issues (${t.target ?? `${pr.ref.owner}/${pr.ref.repo}`})`;
+  // The chosen tracker comes first; the others set up in Settings aren't offered here.
+  const tracker = config.data?.issue_trackers[0];
+  const trackerName = (id: IssueTrackerId) => (id === "jira" ? "Jira" : "GitHub Issues");
+  const target = (t: { id: IssueTrackerId; target: string | null }) =>
+    t.id === "jira" ? `project ${t.target}` : t.target ?? `${pr.ref.owner}/${pr.ref.repo}`;
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(`# ${issue.title}\n\n${issue.body}\n`);
@@ -415,23 +416,21 @@ function FollowUpIssue({ ctx }: { ctx: PRContext }) {
               <div className="issue-body"><Markdown text={issue.body} /></div>
             </div>
             <button className="btn" onClick={copy}>{copied ? <CheckIcon /> : <CopyIcon />}{copied ? "Copied" : "Copy as Markdown"}</button>
-            <div className="or-line" aria-hidden="true"><span />or file it directly<span /></div>
-            <div className="tracker-buttons">
-              {trackers.map((t) => (
-                <button key={t.id} className="btn" disabled={create.isPending}
-                  onClick={() => { if (confirm(`${where(t)}, listing ${plural(deferred.length, "deferred thread")}?`)) create.mutate(t.id); }}>
-                  <TrackerIcon tracker={t.id} size={16} />{create.isPending && create.variables === t.id ? "Creating…" : where(t)}
+            {/* Only the tracker chosen in Settings → Issue tracking; none chosen: a way there. */}
+            {tracker ? (
+              <>
+                <div className="or-line" aria-hidden="true"><span />or file it directly<span /></div>
+                <button className="btn tracker-btn" disabled={create.isPending}
+                  title={`${trackerName(tracker.id)} · ${target(tracker)}`}
+                  onClick={() => { if (confirm(`Create a ${trackerName(tracker.id)} issue in ${target(tracker)} listing ${plural(deferred.length, "deferred thread")}?`)) create.mutate(tracker.id); }}>
+                  <TrackerIcon tracker={tracker.id} size={16} />
+                  <span className="truncate">{create.isPending ? "Creating…" : `Create in ${trackerName(tracker.id)}`}</span>
                 </button>
-              ))}
-              {!has("github") && <a className="btn dashed" href="#/settings"><TrackerIcon tracker="github" size={16} />Use GitHub Issues</a>}
-              {!has("jira") && <a className="btn dashed" href="#/settings"><TrackerIcon tracker="jira" size={16} />Connect Jira</a>}
-              {/* TODO(linear): a Linear integration (settings, token, create issue) isn't built yet.
-                  This button is a placeholder until it is. */}
-              <button className="btn dashed todo" disabled title="The Linear integration isn't built yet"
-                aria-label="Connect Linear (not built yet)">
-                <TicketGlyph size={16} />Connect Linear<span className="todo-tag" aria-hidden="true">To do</span>
-              </button>
-            </div>
+                <span className="muted small tracker-target">in <span className="mono">{target(tracker)}</span></span>
+              </>
+            ) : (
+              <a className="link small" href="#/settings">Set up an issue tracker to file it directly</a>
+            )}
             {create.error && <p className="error small">{(create.error as Error).message}</p>}
           </>
         )}
