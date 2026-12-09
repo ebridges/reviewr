@@ -11,6 +11,7 @@ what the plan lists. Removed:
 
 from __future__ import annotations
 
+import logging
 import shutil
 import subprocess
 import time
@@ -26,6 +27,8 @@ from reviewr.models import PullRequest
 from reviewr.store import Store
 
 DRAFT_MAX_AGE_S = 86400
+
+log = logging.getLogger(__name__)
 
 
 class EnvItem(BaseModel):
@@ -62,7 +65,7 @@ class CleanupPlan(BaseModel):
 def _pr_state(gh: GitHubClient, pr: PullRequest) -> str | None:
     try:
         data = gh.query("pr_state", owner=pr.ref.owner, repo=pr.ref.repo, number=pr.ref.number)
-    except (GitHubError, httpx.HTTPError):
+    except (GitHubError, httpx.HTTPError, ValueError, KeyError):
         return None
     node = (data.get("repository") or {}).get("pullRequest")
     return node["state"] if node else None
@@ -92,14 +95,15 @@ def plan(cfg: Config, store: Store, gh: GitHubClient) -> CleanupPlan:
             continue
         try:
             _plan_pr(cfg, gh, pr, keep_dirs, open_prs, unknown, wt_remove, wt_keep)
-        except (git.GitError, OSError, subprocess.SubprocessError) as e:
+        except Exception as e:  # one PR's problem is reported, not fatal
+            log.warning("Storage check skipped %s", pr.ref.key, exc_info=True)
             # One unreadable clone mustn't break the whole check. Keep its installs
             # out of the "no PR needs it" pile by treating the PR as unknown.
             if pr.ref.key not in unknown:
                 unknown.append(pr.ref.key)
             if pr.ref.key in open_prs:
                 open_prs.remove(pr.ref.key)
-            skipped.append(f"{pr.ref.key}: {e}")
+            skipped.append(f"{pr.ref.key}: {e or type(e).__name__}")
             for env_cfg in cfg.repos[pr.ref.slug].envs:
                 prefix = str(envs.env_dir(cfg, pr.ref.slug, env_cfg, "x"))[:-1]
                 keep_dirs.setdefault(prefix + "*", pr.ref.key)

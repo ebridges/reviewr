@@ -244,3 +244,31 @@ def test_storage_check_survives_a_missing_clone(tmp_path: Path):
     p = cleanup.plan(cfg, st, GH())
     assert p.unknown_prs == ["o/r#1"] and p.open_prs == []
     assert len(p.skipped) == 1 and p.skipped[0].startswith("o/r#1: ")
+
+
+def test_storage_check_ignores_finder_files(tmp_path: Path):
+    from reviewr import cleanup
+    from reviewr.store import Store
+
+    envs_root = tmp_path / "data" / "envs"
+    (envs_root / "o__r" / "node-abc123").mkdir(parents=True)
+    (envs_root / ".DS_Store").write_text("")
+    (envs_root / "o__r" / ".DS_Store").write_text("")
+    cfg = Config(data_dir=tmp_path / "data", repos={})
+    p = cleanup.plan(cfg, Store(tmp_path / "s.sqlite3"), None)
+    assert [e.label for e in p.envs_remove] == ["o/r · node · abc123"]
+
+
+def test_unexpected_errors_name_their_cause(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from reviewr import api
+
+    def boom(*a, **kw):
+        raise NotADirectoryError("[Errno 20] Not a directory: '.DS_Store'")
+
+    monkeypatch.setattr(api.cleanup, "plan", boom)
+    monkeypatch.setattr(api, "github", lambda: None)
+    r = TestClient(api.app, raise_server_exceptions=False).get("/api/cleanup")
+    assert r.status_code == 500
+    assert r.json()["detail"] == "NotADirectoryError: [Errno 20] Not a directory: '.DS_Store'"

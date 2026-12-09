@@ -1384,6 +1384,16 @@ if _UI_DIST.is_dir():
     app.mount("/", StaticFiles(directory=_UI_DIST, html=True), name="ui")
 
 
+@app.exception_handler(Exception)
+async def unexpected_error(request, exc: Exception):
+    """An unexpected error: logged with its traceback, and its message sent to the page,
+    so the page can say what failed instead of only "500"."""
+    from fastapi.responses import JSONResponse
+
+    log.exception("%s %s failed", request.method, request.url.path)
+    return JSONResponse(status_code=500, content={"detail": f"{type(exc).__name__}: {exc}"})
+
+
 @app.middleware("http")
 async def no_stale_ui(request, call_next):
     """index.html must never be cached: it names the current build's script files

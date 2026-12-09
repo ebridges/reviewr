@@ -278,7 +278,10 @@ def _size_mb(d: Path) -> int:
 def inventory(cfg: Config) -> list[InstalledEnv]:
     out = []
     root = cfg.data_dir / "envs"
-    for repo_dir in sorted(root.glob("*")) if root.exists() else []:
+    # Only folders: Finder leaves .DS_Store files in folders you open, at either level.
+    for repo_dir in sorted(root.glob("*")) if root.is_dir() else []:
+        if not repo_dir.is_dir():
+            continue
         slug = repo_dir.name.replace("__", "/", 1)
         for d in sorted(repo_dir.iterdir()):
             if not d.is_dir():
