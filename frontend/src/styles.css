@@ -598,6 +598,9 @@ a.tcard:hover { text-decoration: none; border-color: var(--accent-soft-border); 
 .status-dots > span { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--st); }
 .status-dots > span.on { background: var(--st); }
 .st-idle { --st: #6e7781; } .st-busy { --st: #1f55c9; } .st-ok { --st: #1a7f37; } .st-bad { --st: var(--bad); }
+.st-warn { --st: var(--dot-busy); }
+.status-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--st); }
+.st-idle .status-dot { background: transparent; border: 1.5px solid var(--st); }
 @media (prefers-color-scheme: dark) { .st-idle { --st: #8b949e; } .st-busy { --st: #6aa8fa; } .st-ok { --st: #3fb950; } }
 
 /* Panels with a tinted header band */

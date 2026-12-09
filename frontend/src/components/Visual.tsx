@@ -195,5 +195,19 @@ export function StatusDots({ progress, label = true }: { progress: Progress; lab
   );
 }
 
+// On/off status (a connection, a setting): one dot and a label. Filled and coloured
+// when it's on, has a problem or needs attention; hollow grey when it's off.
+
+export type Health = { label: string; tone: "ok" | "warn" | "bad" | "busy" | "idle" };
+
+export function StatusDot({ health, label = true }: { health: Health; label?: boolean }) {
+  return (
+    <span className={`status st-${health.tone}`} title={label ? undefined : health.label}>
+      <span className="status-dot" aria-hidden="true" />
+      {label ? health.label : <span className="sr-only">{health.label}</span>}
+    </span>
+  );
+}
+
 /** The decision buttons' letters, for legends. */
 export const DECISION_KEYS_LEGEND = DECISIONS.map((d) => `${d.shortcut.toUpperCase()} ${d.label}`).join(" · ");

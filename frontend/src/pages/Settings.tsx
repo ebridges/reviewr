@@ -8,7 +8,7 @@ import {
   TicketGlyph,
 } from "../components/Icons";
 import { StorageCheck } from "../components/StoragePanel";
-import { Hint, MiniStep, StatusDots, type Progress } from "../components/Visual";
+import { Hint, MiniStep, StatusDot, type Health } from "../components/Visual";
 
 const MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -20,11 +20,13 @@ const parseArgv = (text: string) => (text.match(/"[^"]*"|\S+/g) ?? []).map((a) =
 const lines = (list: string[]) => list.join("\n");
 const parseLines = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
 
-// Health of a connection, drawn as the status dots used everywhere else.
-const OK = (label: string): Progress => ({ label, fill: 3, tone: "ok" });
-const BAD = (label: string): Progress => ({ label, fill: 1, tone: "bad" });
-const IDLE = (label: string): Progress => ({ label, fill: 0, tone: "idle" });
-const BUSY = (label: string): Progress => ({ label, fill: 2, tone: "busy" });
+// Each connection or option is on or off, so its status is one dot: green when it
+// works, amber when it needs you, red when it's broken, hollow when it's off.
+const OK = (label: string): Health => ({ label, tone: "ok" });
+const WARN = (label: string): Health => ({ label, tone: "warn" });
+const BAD = (label: string): Health => ({ label, tone: "bad" });
+const IDLE = (label: string): Health => ({ label, tone: "idle" });
+const BUSY = (label: string): Health => ({ label, tone: "busy" });
 
 const SECTIONS = [
   { id: "ai", title: "AI" },
@@ -85,20 +87,21 @@ export function Settings() {
   const savedEditors = d.config.editors;
   const repos = Object.entries(draft.repos).sort(([a], [b]) => a.localeCompare(b));
   const guided = Object.values(draft.guidance).filter((g) => g.trim()).length;
-  const jiraHealth: Progress = !d.jira.configured ? IDLE("Not set up") : d.jira.user ? OK(`Signed in as ${d.jira.user}`) : BAD("Can't connect");
-  const claudeHealth: Progress = login.isPending || d.claude.login_running ? BUSY("Waiting for the browser") : d.claude.ready ? OK(d.claude.detail) : BAD(d.claude.detail);
-  const codexHealth: Progress = !d.codex.installed ? IDLE("Not installed") : d.codex.status ? OK(d.codex.status) : BAD("Not signed in");
-  const githubHealth: Progress = d.github ? OK(`Signed in${d.github_login ? ` as ${d.github_login}` : ""} · ${d.github}`) : BAD("Not signed in");
+  const jiraHealth: Health = !d.jira.configured ? IDLE("Not set up") : d.jira.user ? OK(`Signed in as ${d.jira.user}`) : BAD("Can't connect");
+  const claudeHealth: Health = login.isPending || d.claude.login_running ? BUSY("Waiting for the browser") : d.claude.ready ? OK(d.claude.detail) : BAD(d.claude.detail);
+  const codexHealth: Health = !d.codex.installed ? IDLE("Not installed") : d.codex.status ? OK(d.codex.status) : WARN("Not signed in");
+  const githubHealth: Health = d.github ? OK(`Signed in${d.github_login ? ` as ${d.github_login}` : ""} · ${d.github}`) : BAD("Not signed in");
 
-  // One line of health per section, for the contents panel.
-  const overview: Record<SectionId, Progress> = {
+  // The contents panel: a status dot for sections that connect to something, and a
+  // plain note for the rest, which have nothing to be on or off.
+  const overview: Record<SectionId, Health | string> = {
     ai: provider === "codex" ? (ai.data?.codex_ready ? OK("Codex") : BAD("Codex")) : (ai.data?.claude_ready ?? d.claude.ready) ? OK("Claude") : BAD("Claude"),
     editors: d.editors_found[d.config.default_editor] ? OK(editorLabel(d.config.default_editor)) : BAD(editorLabel(d.config.default_editor)),
     "version-control": d.github ? OK("GitHub") : BAD("GitHub"),
     "issue-tracking": d.jira.configured ? (d.jira.user ? OK("Jira") : BAD("Jira")) : IDLE("None"),
-    guidance: guided ? OK(`${guided} step${guided === 1 ? "" : "s"}`) : IDLE("Built in"),
-    locations: OK("3 paths"),
-    repositories: repos.length ? OK(`${repos.length}`) : IDLE("None"),
+    guidance: guided ? `${guided} step${guided === 1 ? "" : "s"}` : "Built in",
+    locations: "",
+    repositories: repos.length ? `${repos.length}` : "None",
   };
 
   return (
@@ -178,7 +181,7 @@ export function Settings() {
                     chosen={d.config.default_editor === key} onChoose={() => chooseEditor.mutate(key)}
                     disabledTitle={!saved ? "Save changes first" : chooseEditor.isPending ? "Switching…" : undefined}
                     icon={<EditorIcon editor={key} size={22} />} name={editorLabel(key)}
-                    health={!saved ? IDLE("Not saved yet") : found ? OK("Command found") : BAD(`${argv[0] ?? "Command"} isn't on PATH`)}
+                    health={!saved ? WARN("Not saved yet") : found ? OK("Command found") : BAD(`${argv[0] ?? "Command"} isn't on PATH`)}
                     actions={d.config.default_editor !== key && (
                       <button className="link small" onClick={() => edit((c) => { delete c.editors[key]; })}>Remove</button>
                     )}>
@@ -215,7 +218,7 @@ export function Settings() {
             <ChoiceGroup label="Issue tracker">
               <ChoiceCard
                 chosen={!!draft.jira} onChoose={() => edit((c) => { c.jira = { base_url: "", project: "", issue_type: "Task", email: null }; })}
-                icon={<BrandIcon name="atlassian" size={22} />} name="Jira" sub="Atlassian" health={draft.jira && !d.config.jira ? IDLE("Not saved yet") : jiraHealth}
+                icon={<BrandIcon name="atlassian" size={22} />} name="Jira" sub="Atlassian" health={draft.jira && !d.config.jira ? WARN("Not saved yet") : jiraHealth}
                 actions={draft.jira && <button className="link small" onClick={() => edit((c) => { c.jira = null; })}>Remove</button>}>
                 {draft.jira && (
                   <>
@@ -292,7 +295,9 @@ export function Settings() {
                 <li key={x.id}>
                   <a href={`#/settings`} onClick={(e) => { e.preventDefault(); document.getElementById(x.id)?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>
                     <span className="toc-title">{x.title}</span>
-                    <StatusDots progress={overview[x.id]} />
+                    {typeof overview[x.id] === "string"
+                      ? <span className="muted small">{overview[x.id] as string}</span>
+                      : <StatusDot health={overview[x.id] as Health} />}
                   </a>
                 </li>
               ))}
@@ -336,7 +341,7 @@ function ChoiceGroup({ label, children }: { label: string; children: ReactNode }
  *  can be set up before it's chosen. Chosen: accent outline and a filled radio. */
 function ChoiceCard({ chosen, onChoose, disabledTitle, only, todo, icon, name, sub, health, caption, actions, aside, children }: {
   chosen: boolean; onChoose: () => void; disabledTitle?: string; only?: boolean; todo?: boolean;
-  icon: ReactNode; name: string; sub?: string; health: Progress; caption?: ReactNode; actions?: ReactNode; aside?: ReactNode; children?: ReactNode;
+  icon: ReactNode; name: string; sub?: string; health: Health; caption?: ReactNode; actions?: ReactNode; aside?: ReactNode; children?: ReactNode;
 }) {
   const disabled = !!disabledTitle || only || todo;
   return (
@@ -354,7 +359,7 @@ function ChoiceCard({ chosen, onChoose, disabledTitle, only, todo, icon, name, s
           </span>
         </button>
         <span className="choice-meta">
-          <StatusDots progress={health} />
+          <StatusDot health={health} />
           {aside}
           {actions}
         </span>
@@ -503,7 +508,7 @@ function SecretField({ name, label, saved, placeholder, help, onSaved }: {
     <div className="field">
       <span className="row-between">
         <span className="with-icon">{label}<span className="muted tiny with-icon" title="Saved in your macOS Keychain, never in a file"><LockIcon size={12} />Keychain</span></span>
-        {saved && <StatusDots progress={OK("Saved")} />}
+        {saved && <StatusDot health={OK("Saved")} />}
       </span>
       <div className="row-wrap">
         <input className="input mono grow" type="password" autoComplete="off" placeholder={saved ? "Enter a new value to replace it" : placeholder}
