@@ -128,8 +128,7 @@ saved in your macOS Keychain, not in a file.
 - **Claude sign-in.** Sign in with the `ant` CLI (`brew install anthropics/tap/ant`,
   then the Sign in button), so there's no key to store, or save an API key.
 - **Codex.** Uses your `codex login`.
-- **Editors.** The command for each editor and which one files open in (also switchable
-  in the header).
+- **Editors.** The command for each editor and which one files open in.
 - **Issue tracking.** Where Plan files the follow-up issue for deferred threads: GitHub
   Issues (your GitHub sign-in; the PR's repository or one you name, with optional
   labels) or Jira (site, project and an API token). Plan offers every tracker you set

@@ -153,7 +153,7 @@ class LLMConfig(BaseModel):
 
 
 class AIConfig(BaseModel):
-    provider: Literal["claude", "codex"] = "claude"  # the header switch changes it
+    provider: Literal["claude", "codex"] = "claude"  # chosen in Settings → AI
     codex_model: str | None = None  # None: the Codex CLI's own default
     # How reviewr signs in to the Claude API: "ant" uses the `ant auth login` profile;
     # "api_key" uses the key saved in the Keychain.

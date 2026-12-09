@@ -1246,7 +1246,7 @@ class EditorRequest(BaseModel):
 
 @app.put("/api/config/editor")
 def put_editor(req: EditorRequest) -> dict:
-    """Choose the editor files open in (the header switch and Settings → Editors)."""
+    """Choose the editor files open in (Settings → Editors)."""
     if req.editor not in load_config().editors:
         raise HTTPException(400, f"Unknown editor {req.editor!r}. Add it under Settings → Editors first.")
     update_config(lambda c: setattr(c, "default_editor", req.editor))

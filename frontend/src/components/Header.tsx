@@ -3,9 +3,7 @@ import type { PRView } from "../api";
 import { prHref, type Route } from "../lib";
 import { ciSteps, useCIStatus } from "../pages/CI";
 import { mergeStatus, mergeSteps, useBranchStatus, type WorkflowStep } from "../pages/Merge";
-import { AISwitch } from "./AISwitch";
 import { BrandIcon } from "./Brand";
-import { EditorSwitch } from "./EditorSwitch";
 import { WorkingBar } from "./WorkingBar";
 
 export const STEPS = [
@@ -41,8 +39,6 @@ export function Header({ route, view }: { route: Route; view?: PRView }) {
         </a>
       )}
       <span className="spacer" />
-      <AISwitch />
-      <EditorSwitch />
       {!route.ref && (
         <a href="#/settings" className="icon-link" aria-label="Settings" title="Settings">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

@@ -51,11 +51,11 @@ export function Settings() {
   const d = s.data;
 
   // Fields are kept in a draft and saved together. Choices (which AI, which editor)
-  // apply at once, like the header switches.
+  // apply at once.
   const [draft, setDraft] = useState<ConfigData | null>(null);
   useEffect(() => { if (d && !draft) setDraft(structuredClone(d.config)); }, [d, draft]);
-  // The header switches change these outside the draft: follow them, so they don't
-  // count as unsaved changes and saving doesn't switch them back.
+  // Choosing applies these outside the draft: follow them, so they don't count as
+  // unsaved changes and saving doesn't switch them back.
   const savedEditor = d?.config.default_editor;
   const savedProvider = d?.config.ai.provider;
   useEffect(() => {
@@ -116,7 +116,7 @@ export function Settings() {
       <div className="cols settings-cols">
         <div className="settings-main">
           <Section id="ai" title="AI" caption="One provider for every AI step"
-            hint={<>Used in <MiniStep label="Triage" /> <MiniStep label="Plan" /> <MiniStep label="Fix" /> <MiniStep label="Respond" />. Choose one here or with the switch in the header.</>}>
+            hint={<>Used in <MiniStep label="Triage" /> <MiniStep label="Plan" /> <MiniStep label="Fix" /> <MiniStep label="Respond" />. Choose one; it applies at once.</>}>
             {chooseAI.error && <p className="error small">{(chooseAI.error as Error).message}</p>}
             <ChoiceGroup label="AI provider">
               <ChoiceCard
@@ -171,7 +171,7 @@ export function Settings() {
           </Section>
 
           <Section id="editors" title="Editors" caption="Where files open, at the line"
-            hint={<>Each editor is a command. <code>{"{root}"}</code> is the worktree, opened as the project; <code>{"{path}"}</code> and <code>{"{line}"}</code> are the file and line. Choose one here or with the switch in the header.</>}>
+            hint={<>Each editor is a command. <code>{"{root}"}</code> is the worktree, opened as the project; <code>{"{path}"}</code> and <code>{"{line}"}</code> are the file and line. Choose the one files open in.</>}>
             {chooseEditor.error && <p className="error small">{(chooseEditor.error as Error).message}</p>}
             <ChoiceGroup label="Editor">
               {Object.entries(draft.editors).map(([key, argv]) => {
