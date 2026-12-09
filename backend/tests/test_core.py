@@ -619,3 +619,19 @@ def test_covmap_plugin_records_which_test_runs_which_line(tmp_path: Path):
     assert data["files"]["pkg/m.py"]["6"] == ["tests/test_m.py::test_g"]
     chosen = covmap.select(data, {"pkg/m.py": {6}}, "", ["tests/test_m.py"])
     assert chosen.tests == ["tests/test_m.py::test_g"]
+
+
+def test_threads_near_each_other_share_a_work_item():
+    from reviewr.llm.planning import merge_overlapping
+    from reviewr.state import WorkItem
+
+    pr, _ = _fake_pr()
+    t = pr.threads[0]
+    near = t.model_copy(update={"id": "T2", "line": (t.line or 3) + 10})
+    far = t.model_copy(update={"id": "T3", "line": (t.line or 3) + 200})
+    other = t.model_copy(update={"id": "T4", "path": "src/b.py"})
+    pr = pr.model_copy(update={"threads": [t, near, far, other]})
+    items = [WorkItem(id=1, title="A", thread_ids=["T1"]), WorkItem(id=2, title="B", thread_ids=["T3"]),
+             WorkItem(id=3, title="C", thread_ids=["T2"]), WorkItem(id=4, title="D", thread_ids=["T4"])]
+    merged = merge_overlapping(pr, items)
+    assert [(w.id, w.title, w.thread_ids) for w in merged] == [(1, "A", ["T1", "T2"]), (2, "B", ["T3"]), (3, "D", ["T4"])]
