@@ -11,7 +11,7 @@ import { DiffView } from "../components/Code";
 import { Markdown } from "../components/Markdown";
 import {
   AlertCircleIcon, ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, CheckIcon, CircleIcon, CodeIcon, CommentIcon, CommitIcon,
-  CopyIcon, ExternalIcon, FileIcon, FlaskIcon, PaperclipIcon, PersonIcon, SparkleIcon,
+  CopyIcon, ExternalIcon, FileIcon, FlaskIcon, PaperclipIcon, PencilIcon, PersonIcon, SparkleIcon,
 } from "../components/Icons";
 import { Avatar, ClaudeNote, Hint, MiniStep, PathChip, StatusDots, itemProgress, threadLine } from "../components/Visual";
 import { wrongBranch } from "../components/useWorkspace";
@@ -388,23 +388,43 @@ function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }
     queryKey: ["prompt", pr.ref.number, item.id, item.prompt ?? "", item.instruction, item.thread_ids.join(",")],
     queryFn: () => api.itemPrompt(pr.ref, item.id),
   });
-  const draft = useMutation({ mutationFn: () => api.draft(pr.ref, item.id), onSuccess: (st) => { ctx.setState(st); setUsed(false); } });
+  // Your edits to the brief. null: untouched, so the box shows the saved prompt, which is
+  // the one the current patch was drafted from. Kept while the item polls and refreshes.
+  const [text, setText] = useState<string | null>(null);
+  const saved = promptQ.data?.prompt ?? "";
+  const brief = text ?? saved;
+  const edited = text !== null && text !== saved;
+  const draft = useMutation({
+    mutationFn: async () => {
+      const d = promptQ.data;
+      if (d && edited) {
+        if (brief.trim() === d.default.trim()) await api.patchItem(pr.ref, item.id, { reset_prompt: true });
+        else await api.patchItem(pr.ref, item.id, { prompt: brief });
+      }
+      return api.draft(pr.ref, item.id);
+    },
+    onSuccess: (st) => { ctx.setState(st); setText(null); setUsed(false); },
+  });
   const adjust = useMutation({ mutationFn: () => api.adjust(pr.ref, item.id), onSuccess: (st) => { ctx.setState(st); onAdjusted(); } });
   const files = [...new Set(threads.map((t) => t.path.split("/").pop()))];
   const patchFiles = (item.patch.match(/^diff --git/gm) ?? []).length;
   const drafting = item.status === "drafting";
+  const hasPatch = item.status === "ready" || item.status === "failed";
   const sync = drafting
     ? { cls: "busy", icon: <Spinner size={12} label="Agent drafting" />, text: item.checks_running ? "Agent finished · running checks" : "Agent drafting · this page updates by itself" }
-    : item.status === "ready"
-      ? { cls: "ok", icon: <CheckIcon />, text: item.prompt ? "Patch below matches this brief (edited)" : "Patch below matches this brief" }
-      : item.status === "failed"
-        ? { cls: "bad", icon: <AlertCircleIcon size={14} />, text: `Draft failed: ${item.error ?? "unknown error"}` }
-        : { cls: "", icon: <CircleIcon />, text: "Not drafted yet" };
+    : edited
+      ? { cls: "edited", icon: <PencilIcon />, text: hasPatch ? "Edited · patch below is from the old brief" : "Edited · saved when you draft" }
+      : item.status === "ready"
+        ? { cls: "ok", icon: <CheckIcon />, text: "Patch below matches this brief" }
+        : item.status === "failed"
+          ? { cls: "bad", icon: <AlertCircleIcon size={14} />, text: `Draft failed: ${item.error ?? "unknown error"}` }
+          : { cls: "", icon: <CircleIcon />, text: "Not drafted yet" };
+  const primary = edited || item.status === "pending" || item.status === "failed";
 
   return (
     <>
       <FixSection n={2} title="Draft with the agent" state={stepState("Draft with the agent")} highlight={stepState("Draft with the agent") === "now"}>
-        <div className="brief">
+        <div className={`brief ${edited ? "edited" : ""}`}>
           <div className="brief-chips" title="What the agent gets along with the brief">
             <PaperclipIcon className="muted-icon" />
             <span className="sr-only">Attached:</span>
@@ -413,16 +433,18 @@ function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }
             ))}
             {files.map((f) => <span key={f} className="brief-chip"><FileIcon />{f}</span>)}
           </div>
-          {/* TODO(brief editing): the brief is read-only here. The backend already saves an
-              edited prompt (PATCH plan/{id} with `prompt`); making this editable, with the
-              "Edited · patch below is from the old brief" state, is frontend work. */}
-          <pre className="brief-text" aria-label="Agent's brief">{promptQ.data?.prompt ?? "Loading the brief…"}</pre>
+          <textarea className="brief-text" aria-label="Agent's brief" value={promptQ.data ? brief : "Loading the brief…"}
+            disabled={!promptQ.data} rows={Math.min(18, Math.max(8, brief.split("\n").length + 1))}
+            onChange={(e) => setText(e.target.value)} />
           <div className="brief-bar">
-            <span className={`brief-sync ${sync.cls}`}>{sync.icon}{sync.text}</span>
-            <button className={`btn sm ${item.status === "pending" || item.status === "failed" ? "primary" : ""}`}
-              onClick={() => draft.mutate()} disabled={drafting || draft.isPending}>
-              <SparkleIcon />{item.status === "pending" ? "Draft with agent" : "Redraft"}
-            </button>
+            <span className={`brief-sync ${sync.cls}`} role="status">{sync.icon}{sync.text}</span>
+            <span className="row-wrap tight-6">
+              {edited && <button className="link small" onClick={() => setText(null)}>Undo edits</button>}
+              <button className={`btn sm ${primary ? "primary" : ""}`} onClick={() => draft.mutate()}
+                disabled={drafting || draft.isPending || !promptQ.data || !brief.trim()}>
+                <SparkleIcon />{draft.isPending ? "Starting…" : item.status === "pending" ? "Draft with agent" : "Redraft"}
+              </button>
+            </span>
           </div>
         </div>
         {item.status !== "pending" && <Hint>Redrafting replaces the patch below. Anything you changed in your editor stays put.</Hint>}

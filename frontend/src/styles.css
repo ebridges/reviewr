@@ -861,3 +861,7 @@ a.wi-thread:hover { text-decoration: none; border-color: var(--accent-soft-borde
 .commit-files legend { padding: 0 4px; }
 .file-check { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }
 .btn.go.pressed { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.7), 0 0 0 2px #1f883d; }
+.brief.edited { border-color: var(--accent); }
+textarea.brief-text { display: block; width: 100%; border: 0; resize: vertical; color: var(--fg); background: var(--surface); font: inherit; font-family: var(--mono); font-size: 13px; line-height: 1.6; }
+textarea.brief-text:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.brief-sync.edited { color: var(--accent); }
