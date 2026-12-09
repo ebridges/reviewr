@@ -6,12 +6,13 @@ import { DiffView, Snippet } from "../components/Code";
 import { GitHubLink, OpenInEditor } from "../components/Brand";
 import { ArrowRightIcon, ArrowUpIcon, CommentIcon, InfoCircleIcon, SparkleIcon, StaleGlyph } from "../components/Icons";
 import { KeyHelp } from "../components/KeyHelp";
+import { Clamp } from "../components/Clamp";
 import { Markdown } from "../components/Markdown";
 import {
   Avatar, CATEGORY, CategoryHeader, DecisionKey, Hint, MiniStep, PathChip, SuggestedTag, threadLine, type CategoryKey,
 } from "../components/Visual";
 import {
-  DECISIONS, DECISION_STEPS, decisionLabel, excerpt, plainText, plural, prHref, storageGet, storageSet, threadTitle, useEditor,
+  DECISIONS, DECISION_STEPS, decisionLabel, plural, prHref, storageGet, storageSet, threadTitle, useEditor,
   useAIName, usePathPrefix,
 } from "../lib";
 
@@ -107,12 +108,10 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
                 return (
                   <button key={t.id} className={`qrow ${t.id === selected?.id && view === "card" ? "sel" : ""}`}
                     aria-current={t.id === selected?.id && view === "card" ? "true" : undefined}
+                    title={`${t.path}:${threadLine(t) ?? ""}`}
                     onClick={() => { setViewSaved("card"); select(t.id); }}>
-                    {d ? <DecisionKey decision={d.decision} look="chosen" className="qkey" /> : <span className="dec-key undecided qkey" aria-hidden="true" />}
-                    <span className="grow min0">
-                      <span className="truncate block">{threadTitle(t, state)}</span>
-                      <PathChip path={t.path} line={threadLine(t)} prefix={prefix} plain />
-                    </span>
+                    {d ? <DecisionKey decision={d.decision} look="chosen" className="qkey" /> : <span className="qkey" aria-hidden="true" />}
+                    <span className="grow min0 qtitle">{threadTitle(t, state)}</span>
                     {d && <span className="sr-only">Decided: {decisionLabel(d.decision)}</span>}
                   </button>
                 );
@@ -221,7 +220,7 @@ function ThreadCard({ ctx, thread, prefix, position, onDone, onNav }: {
 
   const saveNote = () => { if (d && note !== d.note) api.patchDecision(pr.ref, thread.id, { note }).then(ctx.setState); };
   const reviewer = thread.comments[0]?.author ?? "the reviewer";
-  const opening = plainText(thread.comments[0]?.body ?? "").split("\n").find((l) => l.trim());
+  const [first, ...replies] = thread.comments;
 
   return (
     <div className="triage-card-wrap">
@@ -241,13 +240,7 @@ function ThreadCard({ ctx, thread, prefix, position, onDone, onNav }: {
           </KeyHelp>
         </div>
         <h1 className="h-thread">{threadTitle(thread, state)}</h1>
-        {/* Without a suggestion the title is already the comment's first line. */}
-        {s && (
-          <p className="thread-quote">
-            {opening ? <>“{excerpt(opening, 160)}”</> : <em>No text in this comment</em>}{" "}
-            <span className="muted">— {reviewer}, who opened the thread</span>
-          </p>
-        )}
+        {first && <Comment comment={first} lines={3} className="thread-request" />}
         {status && <div className="muted tiny">{status}</div>}
 
         <section className="decide" aria-labelledby="decide-h">
@@ -328,20 +321,7 @@ function ThreadCard({ ctx, thread, prefix, position, onDone, onNav }: {
       </article>
 
       <aside className="stack thread-side">
-        <section className="panel" aria-labelledby="conv-h">
-          <div className="panel-head"><span className="num-lg">{thread.comments.length}</span><h2 id="conv-h">Conversation</h2></div>
-          <div className="conv-list">
-            {thread.comments.map((c) => (
-              <article key={c.id} className="conv-item">
-                <Avatar login={c.author} size={24} />
-                <div className="min0">
-                  <div className="conv-meta"><span className="strong">{c.author}</span><span>{new Date(c.created_at).toLocaleDateString()}</span></div>
-                  {c.body.trim() ? <Markdown text={c.body} /> : <p className="muted"><em>No text in this comment</em></p>}
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
+        {replies.length > 0 && <Replies replies={replies} />}
         {undecidedSimilar.length > 0 && (
           <section className="panel" aria-labelledby="same-h">
             <div className="panel-head column">
@@ -723,5 +703,40 @@ function ReplyComposer({ ctx, thread, drafting = false, draftError, onNext, comp
       </div>
       {error && <p className="error small">{error.message}</p>}
     </div>
+  );
+}
+
+type ThreadComment = Thread["comments"][number];
+
+/** One comment: who and when on one line, then the text exactly as written, cut to
+ *  `lines` lines with "Show more". */
+function Comment({ comment: c, lines, className = "" }: { comment: ThreadComment; lines: number; className?: string }) {
+  return (
+    <article className={`comment ${className}`}>
+      <div className="comment-meta">
+        <Avatar login={c.author} size={20} />
+        <span className="strong">{c.author}</span>
+        <span className="muted">{new Date(c.created_at).toLocaleDateString()}</span>
+      </div>
+      {c.body.trim() ? <Clamp lines={lines}><Markdown text={c.body} /></Clamp> : <p className="muted"><em>No text in this comment</em></p>}
+    </article>
+  );
+}
+
+/** The replies after the opening comment (which is in the main column). More than 5
+ *  start collapsed to the latest 5. */
+function Replies({ replies }: { replies: ThreadComment[] }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? replies : replies.slice(-5);
+  return (
+    <section className="panel" aria-labelledby="conv-h">
+      <div className="panel-head"><span className="num-lg">{replies.length}</span><h2 id="conv-h">{replies.length === 1 ? "Reply" : "Replies"}</h2></div>
+      <div className="conv-list">
+        {!all && replies.length > 5 && (
+          <button type="button" className="link small" onClick={() => setAll(true)}>Show all {replies.length}</button>
+        )}
+        {shown.map((c) => <Comment key={c.id} comment={c} lines={3} className="conv-item" />)}
+      </div>
+    </section>
   );
 }
