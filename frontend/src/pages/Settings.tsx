@@ -5,7 +5,7 @@ import { ProviderIcon } from "../components/AIIcons";
 import { BrandIcon, EditorIcon, editorLabel } from "../components/Brand";
 import {
   ArrowRightIcon, CheckIcon, ExternalIcon, FolderIcon, LockIcon, PackageIcon, PlusIcon, SettingsFileIcon, SparkleIcon,
-  TicketGlyph, XIcon,
+  TicketGlyph,
 } from "../components/Icons";
 import { StorageCheck } from "../components/StoragePanel";
 import { Hint, MiniStep, StatusDots, type Progress } from "../components/Visual";
@@ -121,7 +121,7 @@ export function Settings() {
                 icon={<ProviderIcon provider="claude" size={22} />} name="Claude" sub="Anthropic API" health={claudeHealth}
                 caption={<Capabilities items={[
                   { ok: true, label: "Edits files", title: "The coding agent edits files in a throwaway worktree with Anthropic's text editor tool, plus file search." },
-                  { ok: false, label: "Runs commands", title: "Claude's coding agent can't run commands." },
+                  { ok: false, label: "Runs commands", title: "Claude's coding agent can't run commands, only edit files and search them." },
                 ]} />}>
                 <Field label="Sign in with">
                   <Segmented value={draft.ai.claude_auth} onChange={(m) => edit((c) => { c.ai.claude_auth = m; })}
@@ -365,13 +365,16 @@ function ChoiceCard({ chosen, onChoose, disabledTitle, only, todo, icon, name, s
   );
 }
 
-/** What an option can do, as ticks and crosses; the full sentence is in the tooltip. */
+/** What the provider's coding agent can do. This describes the provider, not its
+ *  setup, so it's neutral grey: green and red in a card mean setup state only. A
+ *  missing ability is struck through; the full sentence is in the tooltip. */
 function Capabilities({ items }: { items: { ok: boolean; label: string; title: string }[] }) {
   return (
     <span className="caps">
+      <span className="caps-label">Coding agent</span>
       {items.map((i) => (
         <span key={i.label} className={`cap ${i.ok ? "yes" : "no"}`} title={i.title}>
-          {i.ok ? <CheckIcon size={12} /> : <XIcon size={12} />}{i.label}
+          {i.ok ? i.label : <><s>{i.label}</s><span className="sr-only"> (not available)</span></>}
         </span>
       ))}
     </span>
