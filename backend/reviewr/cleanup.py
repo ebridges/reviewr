@@ -16,7 +16,8 @@ import subprocess
 import time
 from pathlib import Path
 
-from pydantic import BaseModel
+import httpx
+from pydantic import BaseModel, Field
 
 from reviewr import envs, fixwork, git
 from reviewr.config import Config
@@ -49,6 +50,9 @@ class CleanupPlan(BaseModel):
     worktrees_keep: list[WorktreeItem]
     open_prs: list[str]
     unknown_prs: list[str]  # couldn't get state from GitHub; treated as open (kept)
+    # PRs whose clone or worktree couldn't be read (a moved clone, say): nothing of
+    # theirs is removed. "owner/repo#1: why".
+    skipped: list[str] = Field(default_factory=list)
 
     @property
     def size_mb(self) -> int:
@@ -58,7 +62,7 @@ class CleanupPlan(BaseModel):
 def _pr_state(gh: GitHubClient, pr: PullRequest) -> str | None:
     try:
         data = gh.query("pr_state", owner=pr.ref.owner, repo=pr.ref.repo, number=pr.ref.number)
-    except GitHubError:
+    except (GitHubError, httpx.HTTPError):
         return None
     node = (data.get("repository") or {}).get("pullRequest")
     return node["state"] if node else None
@@ -82,32 +86,56 @@ def plan(cfg: Config, store: Store, gh: GitHubClient) -> CleanupPlan:
     open_prs, unknown = [], []
     wt_remove, wt_keep = [], []
 
+    skipped: list[str] = []
     for pr in store.list_prs():
         if pr.ref.slug not in cfg.repos:
             continue
-        state = _pr_state(gh, pr)
-        is_open = state in (None, "OPEN")
-        (unknown if state is None else open_prs if is_open else []).append(pr.ref.key)
-        work = fixwork.work_root(cfg, pr)
-        if is_open:
-            read = _reader_for(cfg, pr)
-            if read:
-                for env in cfg.repos[pr.ref.slug].envs:
-                    keep_dirs[str(envs.env_dir(cfg, pr.ref.slug, env, envs.env_key(env, read)))] = pr.ref.key
-            if work.exists():
-                wt_keep.append(WorktreeItem(path=str(work), repo=pr.ref.slug, branch=None, pr=pr.ref.key, reason="PR is open"))
-            continue
-        if not work.exists():
-            continue
-        ahead = git.commits_ahead(work, pr.head_oid)
-        item = WorktreeItem(path=str(work), repo=pr.ref.slug, branch=None, pr=pr.ref.key, reason="")
-        if ahead:
-            wt_keep.append(item.model_copy(update={"reason": f"PR is {state.lower()}, but the branch has {ahead} commit(s) that were never pushed"}))
-        elif not _clean_worktree(work):
-            wt_keep.append(item.model_copy(update={"reason": f"PR is {state.lower()}, but the worktree has uncommitted changes"}))
-        else:
-            wt_remove.append(item.model_copy(update={"reason": f"PR is {state.lower()} and nothing is unpushed"}))
+        try:
+            _plan_pr(cfg, gh, pr, keep_dirs, open_prs, unknown, wt_remove, wt_keep)
+        except (git.GitError, OSError, subprocess.SubprocessError) as e:
+            # One unreadable clone mustn't break the whole check. Keep its installs
+            # out of the "no PR needs it" pile by treating the PR as unknown.
+            if pr.ref.key not in unknown:
+                unknown.append(pr.ref.key)
+            if pr.ref.key in open_prs:
+                open_prs.remove(pr.ref.key)
+            skipped.append(f"{pr.ref.key}: {e}")
+            for env_cfg in cfg.repos[pr.ref.slug].envs:
+                prefix = str(envs.env_dir(cfg, pr.ref.slug, env_cfg, "x"))[:-1]
+                keep_dirs.setdefault(prefix + "*", pr.ref.key)
 
+    return _finish(cfg, keep_dirs, open_prs, unknown, skipped, wt_remove, wt_keep)
+
+
+def _plan_pr(cfg: Config, gh: GitHubClient, pr: PullRequest, keep_dirs: dict[str, str], open_prs: list[str],
+             unknown: list[str], wt_remove: list[WorktreeItem], wt_keep: list[WorktreeItem]) -> None:
+    state = _pr_state(gh, pr)
+    is_open = state in (None, "OPEN")
+    (unknown if state is None else open_prs if is_open else []).append(pr.ref.key)
+    work = fixwork.work_root(cfg, pr)
+    if is_open:
+        read = _reader_for(cfg, pr)
+        if read:
+            for env in cfg.repos[pr.ref.slug].envs:
+                keep_dirs[str(envs.env_dir(cfg, pr.ref.slug, env, envs.env_key(env, read)))] = pr.ref.key
+        if work.exists():
+            wt_keep.append(WorktreeItem(path=str(work), repo=pr.ref.slug, branch=None, pr=pr.ref.key, reason="PR is open"))
+        return
+    if not work.exists():
+        return
+    ahead = git.commits_ahead(work, pr.head_oid)
+    item = WorktreeItem(path=str(work), repo=pr.ref.slug, branch=None, pr=pr.ref.key, reason="")
+    if ahead:
+        wt_keep.append(item.model_copy(update={"reason": f"PR is {state.lower()}, but the branch has {ahead} commit(s) that were never pushed"}))
+    elif not _clean_worktree(work):
+        wt_keep.append(item.model_copy(update={"reason": f"PR is {state.lower()}, but the worktree has uncommitted changes"}))
+    else:
+        wt_remove.append(item.model_copy(update={"reason": f"PR is {state.lower()} and nothing is unpushed"}))
+
+
+
+def _finish(cfg: Config, keep_dirs: dict[str, str], open_prs: list[str], unknown: list[str], skipped: list[str],
+            wt_remove: list[WorktreeItem], wt_keep: list[WorktreeItem]) -> CleanupPlan:
     # Leftover draft worktrees (a crashed draft job).
     now = time.time()
     for drafts in (cfg.data_dir / "worktrees").glob("*/drafts/*"):
@@ -121,15 +149,23 @@ def plan(cfg: Config, store: Store, gh: GitHubClient) -> CleanupPlan:
         used = f"last used {days:.0f} day{'s' if round(days) != 1 else ''} ago"
         if inst.status != "ready":
             env_remove.append(EnvItem(path=inst.path, label=label, size_mb=inst.size_mb, reason=f"{inst.status} install"))
-        elif inst.path in keep_dirs:
-            env_keep.append(EnvItem(path=inst.path, label=label, size_mb=inst.size_mb, reason=f"needed by {keep_dirs[inst.path]}"))
+        elif (needed_by := _needed_by(inst.path, keep_dirs)):
+            env_keep.append(EnvItem(path=inst.path, label=label, size_mb=inst.size_mb, reason=f"needed by {needed_by}"))
         else:
             env_remove.append(EnvItem(path=inst.path, label=label, size_mb=inst.size_mb, reason=f"no open PR needs it; {used}"))
 
     return CleanupPlan(
         envs_remove=env_remove, envs_keep=env_keep, worktrees_remove=wt_remove, worktrees_keep=wt_keep,
-        open_prs=open_prs, unknown_prs=unknown,
+        open_prs=open_prs, unknown_prs=unknown, skipped=skipped,
     )
+
+
+def _needed_by(path: str, keep_dirs: dict[str, str]) -> str | None:
+    """The PR that needs this install: an exact match, or a "<prefix>*" entry for a PR
+    whose lockfiles couldn't be read."""
+    if path in keep_dirs:
+        return keep_dirs[path]
+    return next((pr for k, pr in keep_dirs.items() if k.endswith("*") and path.startswith(k[:-1])), None)
 
 
 def run(cfg: Config, p: CleanupPlan) -> list[str]:
