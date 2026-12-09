@@ -95,6 +95,8 @@ export interface CheckRun {
   tests: string[];
   output: string;
   duration_s: number;
+  /** How the tests were chosen, e.g. "3 tests run the changed lines". */
+  selection?: string;
 }
 
 export interface CheckReport { ran_at: string; scope: string[]; runs: CheckRun[] }

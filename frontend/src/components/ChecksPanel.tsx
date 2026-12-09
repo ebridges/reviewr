@@ -11,8 +11,10 @@ const STATUS: Record<CheckRun["status"], { label: string; cls: string; mark: str
 export function CheckRow({ run }: { run: CheckRun }) {
   const [open, setOpen] = useState(false);
   const s = STATUS[run.status];
+  // Tests are node ids ("tests/test_a.py::test_x") when chosen by line, else files.
+  const byLine = run.tests.some((t) => t.includes("::"));
   const detail = run.kind === "test"
-    ? run.tests.length ? `${run.tests.length} test file${run.tests.length === 1 ? "" : "s"}` : ""
+    ? run.tests.length ? `${run.tests.length} ${byLine ? "test" : "test file"}${run.tests.length === 1 ? "" : "s"}` : ""
     : run.files.length ? `${run.files.length} file${run.files.length === 1 ? "" : "s"}` : "";
   return (
     <div className="check-run">
@@ -22,6 +24,7 @@ export function CheckRow({ run }: { run: CheckRun }) {
         {detail && <span className="muted tiny">{detail}{run.duration_s ? ` · ${run.duration_s}s` : ""}</span>}
       </div>
       {run.reason && <div className="muted tiny">{run.reason}</div>}
+      {run.selection && run.selection !== run.reason && <div className="muted tiny">{run.selection}</div>}
       {(run.output || run.tests.length > 0) && (
         <button className="link tiny" onClick={() => setOpen(!open)}>{open ? "Hide details" : "Details"}</button>
       )}

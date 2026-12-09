@@ -571,10 +571,17 @@ function CheckIt({ ctx, item, n, state, hasChanges, onChecked }: {
             {commands.length ? commands.map((c) => <code key={c} className="check-cmd">{c}</code>)
               : <span className="small muted">Lint and tests for the files this item changes, with this PR's dependencies.</span>}
           </div>
-          <button className="btn sm" onClick={() => runChecks.mutate()} disabled={busy || item.status === "drafting" || !hasChanges}
-            title={hasChanges ? undefined : "Save a change first"}>
-            {busy ? "Running…" : report ? "Run again" : "Run tests"}
-          </button>
+          <span className="row-wrap tight">
+            {report && !busy && (
+              <span className="muted tiny" title={new Date(report.ran_at).toLocaleString()}>
+                Ran at {new Date(report.ran_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}
+              </span>
+            )}
+            <button className="btn sm" onClick={() => runChecks.mutate()} disabled={busy || item.status === "drafting" || !hasChanges}
+              title={hasChanges ? undefined : "Save a change first"}>
+              {busy ? "Running…" : report ? "Run again" : "Run tests"}
+            </button>
+          </span>
         </div>
         {(report || check.error || runChecks.error) && (
           <div className="check-results">

@@ -245,7 +245,7 @@ def _draft_job(store: Store, cfg: Config, pr: PullRequest, item_id: int, work: P
 
         store.update_state(pr.ref, drafted)
         try:
-            report = run_checks(cfg, pr.ref.slug, draft, patch) if repo_cfg.checks else None
+            report = run_checks(cfg, pr.ref.slug, draft, patch, base=git.head_sha(draft)) if repo_cfg.checks else None
         except Exception as e:  # e.g. installing the branch's dependencies failed
             log.exception("Checks for item %s failed to run", item_id)
             report = _failed_report(str(e))
@@ -342,7 +342,7 @@ def _checks_job(store: Store, cfg: Config, pr: PullRequest, item_id: int, work: 
         git.create_draft_worktree(repo_cfg.path, scratch, git.head_sha(work))
         if patch.strip():
             git.apply_to_worktree(scratch, patch)
-        report = run_checks(cfg, pr.ref.slug, scratch, patch)
+        report = run_checks(cfg, pr.ref.slug, scratch, patch, base=git.head_sha(scratch))
     except Exception as e:
         log.exception("Checks for item %s failed to run", item_id)
         report = _failed_report(str(e))

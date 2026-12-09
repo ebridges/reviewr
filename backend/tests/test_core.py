@@ -558,3 +558,53 @@ def test_issue_tracker_choice_follows_what_is_set_up():
     both = Config(jira=jira, github_issues=GitHubIssuesConfig(), issue_tracker="github")
     assert both.issue_tracker == "github"
     assert Config(github_issues=GitHubIssuesConfig(), issue_tracker="jira").issue_tracker == "github"
+
+
+def test_changed_lines_are_numbered_as_in_the_base():
+    from reviewr import covmap
+
+    patch = (
+        "diff --git a/pkg/a.py b/pkg/a.py\n--- a/pkg/a.py\n+++ b/pkg/a.py\n"
+        "@@ -10,4 +10,4 @@ def f():\n     x = 1\n-    y = 2\n+    y = 3\n     z = 4\n     return x\n"
+        "@@ -30,2 +30,3 @@\n     a = 1\n+    b = 2\n     c = 3\n"
+        "diff --git a/new.py b/new.py\nnew file mode 100644\n--- /dev/null\n+++ b/new.py\n@@ -0,0 +1 @@\n+print(1)\n"
+    )
+    assert covmap.changed_lines(patch) == {"pkg/a.py": {11, 30, 31}}
+
+
+def test_tests_are_chosen_by_the_lines_they_run():
+    from reviewr import covmap
+
+    cmap = {"files": {"pkg/a.py": {"11": ["tests/test_a.py::test_y"], "30": [], "31": ["tests/test_a.py::test_c", "tests/test_b.py::test_c"]}}}
+    s = covmap.select(cmap, {"pkg/a.py": {11, 31}}, "", ["tests/test_a.py", "tests/test_b.py", "tests/test_z.py"])
+    assert s.tests == ["tests/test_a.py::test_c", "tests/test_a.py::test_y", "tests/test_b.py::test_c"]
+    # A line that only runs at import time: every related test file.
+    s = covmap.select(cmap, {"pkg/a.py": {30}}, "", ["tests/test_a.py"])
+    assert s.fallback and s.tests == ["tests/test_a.py"]
+    # A line no test runs: none, and the note says so.
+    s = covmap.select(cmap, {"pkg/a.py": {99}}, "", ["tests/test_a.py"])
+    assert s.tests == [] and "No test runs" in s.note
+
+
+def test_covmap_plugin_records_which_test_runs_which_line(tmp_path: Path):
+    import os
+    import sys
+
+    from reviewr import covmap
+
+    pytest.importorskip("coverage")
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "__init__.py").write_text("")
+    (tmp_path / "pkg" / "m.py").write_text("def f():\n    return 1\n\n\ndef g():\n    return 2\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_m.py").write_text(
+        "from pkg.m import f, g\n\n\ndef test_f():\n    assert f() == 1\n\n\ndef test_g():\n    assert g() == 2\n")
+    out = tmp_path / "map.json"
+    env = covmap.plugin_env(dict(os.environ, PYTHONPATH=str(tmp_path)), out)
+    subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "reviewr_covmap", "tests"],
+                   cwd=tmp_path, env=env, check=True, capture_output=True)
+    data = json.loads(out.read_text())
+    assert data["files"]["pkg/m.py"]["2"] == ["tests/test_m.py::test_f"]
+    assert data["files"]["pkg/m.py"]["6"] == ["tests/test_m.py::test_g"]
+    chosen = covmap.select(data, {"pkg/m.py": {6}}, "", ["tests/test_m.py"])
+    assert chosen.tests == ["tests/test_m.py::test_g"]
