@@ -293,7 +293,9 @@ function ThreadCard({ ctx, thread, prefix, side, stepDone, position, onDone, onN
     const k = e.key.toLowerCase();
     const dec = DECISIONS.find((x) => x.shortcut === k);
     if (dec) { e.preventDefault(); setChoice(dec.key); }
-    else if (k === "enter" && tag !== "BUTTON" && tag !== "A") { e.preventDefault(); accept(); }
+    // Enter applies the decision only from the page itself or a decision button (after a
+    // click focus stays there), so it doesn't hijack links, summaries or dialogs.
+    else if (k === "enter" && (e.target === document.body || (e.target as HTMLElement).classList.contains("dec-btn"))) { e.preventDefault(); accept(); }
     else if (k === "j") onNav(1);
     else if (k === "k") onNav(-1);
     else if (k === "e") openEditor();
