@@ -51,10 +51,17 @@ class ThreadDecision(BaseModel):
     decided_at: datetime
 
 
-class JiraIssue(BaseModel):
+class TrackerIssue(BaseModel):
+    """A follow-up issue filed for deferred threads (in ReviewState.jira_issues, a name
+    kept from when Jira was the only tracker)."""
+
     key: str
     url: str
     thread_ids: list[str]
+    tracker: Literal["jira", "github"] = "jira"
+
+
+JiraIssue = TrackerIssue
 
 
 class ThreadCheck(BaseModel):

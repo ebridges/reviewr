@@ -8,7 +8,7 @@ import {
   SparkleIcon, TicketGlyph,
 } from "../components/Icons";
 import { DecisionKey, PathChip, SegmentBar, StatusDots, decisionSegments, itemProgress, threadLine } from "../components/Visual";
-import { api, type Decision, type PullRequest, type ReviewState, type Thread, type WorkItem } from "../api";
+import { api, type Decision, type IssueTrackerId, type PullRequest, type ReviewState, type Thread, type WorkItem } from "../api";
 import { excerpt, plural, prHref, threadTitle, useAIName, usePathPrefix } from "../lib";
 
 /** Work items shown before "Show N more". */
@@ -374,14 +374,17 @@ function FollowUpIssue({ ctx }: { ctx: PRContext }) {
   const issue = followUpIssue(pr, state, deferred);
   const [copied, setCopied] = useState(false);
   const create = useMutation({
-    mutationFn: async () => {
-      const st = await api.createJira(pr.ref, deferred);
+    mutationFn: async (tracker: IssueTrackerId) => {
+      const st = await api.createIssue(pr.ref, tracker, deferred);
       ctx.setState(st);
       return api.draftReplies(pr.ref, deferred); // replies now name the issue
     },
     onSuccess: ctx.setState,
   });
-  const project = config.data?.jira_project;
+  const trackers = config.data?.issue_trackers ?? [];
+  const has = (id: IssueTrackerId) => trackers.some((t) => t.id === id);
+  const where = (t: (typeof trackers)[number]) =>
+    t.id === "jira" ? `Create in Jira (${t.target})` : `Create in GitHub Issues (${t.target ?? `${pr.ref.owner}/${pr.ref.repo}`})`;
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(`# ${issue.title}\n\n${issue.body}\n`);
@@ -401,7 +404,7 @@ function FollowUpIssue({ ctx }: { ctx: PRContext }) {
       <div className="panel-body">
         {state.jira_issues.map((i) => (
           <div key={i.key} className="small">
-            <a href={i.url} target="_blank" rel="noreferrer" className="mono with-icon"><BrandIcon name="atlassian" />{i.key}</a>{" "}
+            <a href={i.url} target="_blank" rel="noreferrer" className="mono with-icon"><TrackerIcon tracker={i.tracker ?? "jira"} />{i.key}</a>{" "}
             <span className="muted">· {plural(i.thread_ids.length, "deferred thread")}</span>
           </div>
         ))}
@@ -414,14 +417,14 @@ function FollowUpIssue({ ctx }: { ctx: PRContext }) {
             <button className="btn" onClick={copy}>{copied ? <CheckIcon /> : <CopyIcon />}{copied ? "Copied" : "Copy as Markdown"}</button>
             <div className="or-line" aria-hidden="true"><span />or file it directly<span /></div>
             <div className="tracker-buttons">
-              {project ? (
-                <button className="btn" disabled={create.isPending}
-                  onClick={() => { if (confirm(`Create a ${project} issue in Jira listing ${plural(deferred.length, "deferred thread")}?`)) create.mutate(); }}>
-                  <BrandIcon name="atlassian" size={16} />{create.isPending ? "Creating…" : `Create in Jira (${project})`}
+              {trackers.map((t) => (
+                <button key={t.id} className="btn" disabled={create.isPending}
+                  onClick={() => { if (confirm(`${where(t)}, listing ${plural(deferred.length, "deferred thread")}?`)) create.mutate(t.id); }}>
+                  <TrackerIcon tracker={t.id} size={16} />{create.isPending && create.variables === t.id ? "Creating…" : where(t)}
                 </button>
-              ) : (
-                <a className="btn dashed" href="#/settings"><BrandIcon name="atlassian" size={16} />Connect Jira</a>
-              )}
+              ))}
+              {!has("github") && <a className="btn dashed" href="#/settings"><TrackerIcon tracker="github" size={16} />Use GitHub Issues</a>}
+              {!has("jira") && <a className="btn dashed" href="#/settings"><TrackerIcon tracker="jira" size={16} />Connect Jira</a>}
               {/* TODO(linear): a Linear integration (settings, token, create issue) isn't built yet.
                   This button is a placeholder until it is. */}
               <button className="btn dashed todo" disabled title="The Linear integration isn't built yet"
@@ -435,4 +438,8 @@ function FollowUpIssue({ ctx }: { ctx: PRContext }) {
       </div>
     </section>
   );
+}
+
+function TrackerIcon({ tracker, size }: { tracker: IssueTrackerId; size?: number }) {
+  return <BrandIcon name={tracker === "jira" ? "atlassian" : "github"} size={size} />;
 }

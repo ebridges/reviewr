@@ -26,6 +26,7 @@ from reviewr import (
     envs,
     fixwork,
     git,
+    github_issues,
     guidance,
     jira,
     merge,
@@ -54,7 +55,7 @@ from reviewr.llm.planning import make_plan
 from reviewr.llm.replies import draft_replies
 from reviewr.llm.triage import suggest, threads_hash
 from reviewr.models import PRRef, PRSummary, PullRequest, StaleTrace
-from reviewr.state import RESOLVE_BY_DEFAULT, Decision, JiraIssue, ReviewState, ThreadDecision
+from reviewr.state import RESOLVE_BY_DEFAULT, Decision, ReviewState, ThreadDecision, TrackerIssue
 from reviewr.store import Store
 
 # Configured here as well as in the CLI, because `serve --reload` imports this module
@@ -638,12 +639,22 @@ def delete_own_fix(owner: str, repo: str, number: int, item_id: int) -> ReviewSt
     return _plan_call(fixwork.discard_own_fix, store(), load_config(), _load_pr(ref), item_id)
 
 
-@app.post(PR + "/jira")
-def post_jira(owner: str, repo: str, number: int, req: JiraRequest) -> ReviewState:
-    """Create one Jira issue for deferred threads. This writes to Jira."""
+class IssueRequest(BaseModel):
+    tracker: Literal["jira", "github"] | None = None  # None: the one chosen in Settings
+    thread_ids: list[str] | None = None  # None: deferred threads not already in an issue
+
+
+@app.post(PR + "/issue")
+def post_issue(owner: str, repo: str, number: int, req: IssueRequest) -> ReviewState:
+    """Create one follow-up issue for deferred threads, in Jira or GitHub Issues. This
+    writes to the tracker."""
     cfg = load_config()
-    if not cfg.jira:
-        raise HTTPException(400, "Jira isn't set up. Add it under Settings → Issue tracking.")
+    tracker = req.tracker or cfg.issue_tracker
+    if tracker is None:
+        raise HTTPException(400, "No issue tracker is set up. Choose one under Settings → Issue tracking.")
+    if (tracker == "jira" and not cfg.jira) or (tracker == "github" and not cfg.github_issues):
+        name = "Jira" if tracker == "jira" else "GitHub Issues"
+        raise HTTPException(400, f"{name} isn't set up. Add it under Settings → Issue tracking.")
     ref = _ref(owner, repo, number)
     pr = _load_pr(ref)
     state = store().get_state(ref)
@@ -655,12 +666,15 @@ def post_jira(owner: str, repo: str, number: int, req: JiraRequest) -> ReviewSta
     titles = {tid: s.title for tid, s in state.suggestions.items()}
     notes = {tid: state.decisions[tid].note for tid in ids if tid in state.decisions}
     try:
-        key, url = jira.create_issue(cfg.jira, pr, threads, titles, notes)
-    except jira.JiraError as e:
+        if tracker == "jira":
+            key, url = jira.create_issue(cfg.jira, pr, threads, titles, notes)
+        else:
+            key, url = github_issues.create_issue(github(), cfg.github_issues, pr, threads, titles, notes)
+    except (jira.JiraError, github_issues.GitHubIssuesError, GitHubError) as e:
         raise HTTPException(502, str(e)) from e
 
     def save(s: ReviewState) -> None:
-        s.jira_issues.append(JiraIssue(key=key, url=url, thread_ids=ids))
+        s.jira_issues.append(TrackerIssue(key=key, url=url, thread_ids=ids, tracker=tracker))
         for tid in ids:
             d = s.decisions.get(tid)
             if d:
@@ -668,6 +682,12 @@ def post_jira(owner: str, repo: str, number: int, req: JiraRequest) -> ReviewSta
                 d.reply = ""  # redraft so the reply names the issue
 
     return store().update_state(ref, save)
+
+
+@app.post(PR + "/jira")
+def post_jira(owner: str, repo: str, number: int, req: JiraRequest) -> ReviewState:
+    """Create one Jira issue for deferred threads (kept for older pages; see /issue)."""
+    return post_issue(owner, repo, number, IssueRequest(tracker="jira", thread_ids=req.thread_ids))
 
 
 # Respond
@@ -1203,6 +1223,8 @@ def get_config() -> dict:
         "default_editor": cfg.default_editor,
         "model": cfg.llm.model,
         "jira_project": cfg.jira.project if cfg.jira else None,
+        # The trackers Plan can file a follow-up issue in, the chosen one first.
+        "issue_trackers": _issue_trackers(cfg),
     }
 
 
@@ -1363,6 +1385,15 @@ def _codex_status() -> dict:
         return {"installed": False, "status": None}
     out = (proc.stdout + proc.stderr).strip().splitlines()
     return {"installed": True, "status": out[0] if out and proc.returncode == 0 else None}
+
+
+def _issue_trackers(cfg: Config) -> list[dict]:
+    out = []
+    if cfg.jira:
+        out.append({"id": "jira", "label": "Jira", "target": cfg.jira.project})
+    if cfg.github_issues:
+        out.append({"id": "github", "label": "GitHub Issues", "target": cfg.github_issues.repo})
+    return sorted(out, key=lambda t: t["id"] != cfg.issue_tracker)
 
 
 def _jira_status(cfg) -> dict:

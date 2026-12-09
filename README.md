@@ -128,15 +128,21 @@ saved in your macOS Keychain, not in a file.
 - **Claude sign-in.** Sign in with the `ant` CLI (`brew install anthropics/tap/ant`,
   then the Sign in button), so there's no key to store, or save an API key.
 - **Codex.** Uses your `codex login`.
-- **Workspace.** The workspace folder, and for each repository its clone, the PATH
-  entries, dependency installs and checks that setup filled in.
+- **Editors.** The command for each editor and which one files open in (also switchable
+  in the header).
+- **Issue tracking.** Where Plan files the follow-up issue for deferred threads: GitHub
+  Issues (your GitHub sign-in; the PR's repository or one you name, with optional
+  labels) or Jira (site, project and an API token). Plan offers every tracker you set
+  up, the chosen one first.
+- **Locations and repositories.** The workspace folder, the storage folder (with a
+  cleanup check), and for each repository its clone, the PATH entries, dependency
+  installs and checks that setup filled in.
 - **Guidance.** Instructions added to each AI step after `reviewr`'s built-in ones:
   decision suggestions, reply drafts, planning, patch checks, the coding agent, merge
   conflicts and CI failures. Write them for every repository or for one. A repository
   can also commit guidance in `.reviewr/guidance/<step>.md` (or `all.md` for every
   step). Coding steps read the repo's `CLAUDE.md` or `AGENTS.md`, and the coding agent
   gets a list of the repo's `.claude/skills` and opens one when it applies.
-- **Jira and your editor.**
 
 If you used `reviewr.toml` and `.env` before, they're imported on the first start:
 the settings into `settings.json` (and `reviewr.toml` is renamed to

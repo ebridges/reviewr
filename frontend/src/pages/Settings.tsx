@@ -98,7 +98,8 @@ export function Settings() {
     ai: provider === "codex" ? (ai.data?.codex_ready ? OK("Codex") : BAD("Codex")) : (ai.data?.claude_ready ?? d.claude.ready) ? OK("Claude") : BAD("Claude"),
     editors: d.editors_found[d.config.default_editor] ? OK(editorLabel(d.config.default_editor)) : BAD(editorLabel(d.config.default_editor)),
     "version-control": d.github ? OK("GitHub") : BAD("GitHub"),
-    "issue-tracking": d.jira.configured ? (d.jira.user ? OK("Jira") : BAD("Jira")) : IDLE("None"),
+    "issue-tracking": d.config.issue_tracker === "github" ? (d.github ? OK("GitHub Issues") : BAD("GitHub Issues"))
+      : d.config.issue_tracker === "jira" ? (d.jira.user ? OK("Jira") : BAD("Jira")) : IDLE("None"),
     guidance: guided ? `${guided} step${guided === 1 ? "" : "s"}` : "Built in",
     locations: "",
     repositories: repos.length ? `${repos.length}` : "None",
@@ -213,13 +214,32 @@ export function Settings() {
             </ChoiceGroup>
           </Section>
 
-          <Section id="issue-tracking" title="Issue tracking" caption="Follow-up tickets for deferred threads"
-            hint={<>Deferred threads become one ticket from <MiniStep label="Plan" />; their replies in <MiniStep label="Respond" /> link to it.</>}>
+          <Section id="issue-tracking" title="Issue tracking" caption="Follow-up issues for deferred threads"
+            hint={<>Deferred threads become one issue from <MiniStep label="Plan" />; their replies in <MiniStep label="Respond" /> link to it. Plan offers every tracker set up here, the chosen one first.</>}>
             <ChoiceGroup label="Issue tracker">
               <ChoiceCard
-                chosen={!!draft.jira} onChoose={() => edit((c) => { c.jira = { base_url: "", project: "", issue_type: "Task", email: null }; })}
+                chosen={draft.issue_tracker === "github"}
+                onChoose={() => edit((c) => { c.github_issues ??= { repo: null, labels: [] }; c.issue_tracker = "github"; })}
+                icon={<BrandIcon name="github" size={22} />} name="GitHub Issues" sub="Your GitHub sign-in"
+                health={!draft.github_issues ? IDLE("Not set up") : !d.config.github_issues ? WARN("Not saved yet") : d.github ? OK("Ready") : BAD("GitHub isn't signed in")}
+                actions={draft.github_issues && <button className="link small" onClick={() => edit((c) => { c.github_issues = null; c.issue_tracker = c.jira ? "jira" : null; })}>Remove</button>}>
+                {draft.github_issues && (
+                  <div className="grid-2">
+                    <label className="field">
+                      Repository
+                      <input className="input mono" placeholder="The pull request's own" spellCheck={false} value={draft.github_issues.repo ?? ""}
+                        onChange={(e) => edit((c) => { c.github_issues!.repo = e.target.value.trim() || null; })} />
+                    </label>
+                    <ListField label="Labels" placeholder="None, or e.g. follow-up, tech-debt" value={draft.github_issues.labels}
+                      onChange={(labels) => edit((c) => { c.github_issues!.labels = labels; })} />
+                  </div>
+                )}
+              </ChoiceCard>
+              <ChoiceCard
+                chosen={draft.issue_tracker === "jira"}
+                onChoose={() => edit((c) => { c.jira ??= { base_url: "", project: "", issue_type: "Task", email: null }; c.issue_tracker = "jira"; })}
                 icon={<BrandIcon name="atlassian" size={22} />} name="Jira" sub="Atlassian" health={draft.jira && !d.config.jira ? WARN("Not saved yet") : jiraHealth}
-                actions={draft.jira && <button className="link small" onClick={() => edit((c) => { c.jira = null; })}>Remove</button>}>
+                actions={draft.jira && <button className="link small" onClick={() => edit((c) => { c.jira = null; c.issue_tracker = c.github_issues ? "github" : null; })}>Remove</button>}>
                 {draft.jira && (
                   <>
                     {d.jira.error && <p className="error small">{d.jira.error}</p>}
@@ -575,6 +595,20 @@ function RepoCard({ slug, repo, steps, onChange, onRemove }: {
         </div>
       </details>
     </section>
+  );
+}
+
+/** A comma-separated list. The text is kept as typed, so a trailing comma survives
+ *  until the next item is typed. */
+function ListField({ label, placeholder, value, onChange }: { label: string; placeholder?: string; value: string[]; onChange: (v: string[]) => void }) {
+  const parse = (t: string) => t.split(",").map((x) => x.trim()).filter(Boolean);
+  const [text, setText] = useState(value.join(", "));
+  useEffect(() => { if (parse(text).join("\n") !== value.join("\n")) setText(value.join(", ")); }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <label className="field">
+      {label}
+      <input className="input" placeholder={placeholder} value={text} onChange={(e) => { setText(e.target.value); onChange(parse(e.target.value)); }} />
+    </label>
   );
 }
 

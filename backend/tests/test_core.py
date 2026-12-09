@@ -517,3 +517,44 @@ def test_plan_reorder_and_merge():
     assert s.item(3).drafted_prompt is None
     with pytest.raises(ValueError, match="drafted or committed"):
         s.merge_items([3, 4])
+
+
+def test_github_issue_goes_to_the_pr_repo_with_labels():
+    from reviewr import github_issues
+    from reviewr.config import GitHubIssuesConfig
+
+    calls = []
+
+    class GH:
+        def query(self, name, **kw):
+            calls.append((name, kw))
+            return {"repository": {"id": "R1", "hasIssuesEnabled": True, "labels": {"nodes": [{"id": "L1", "name": "Follow-up"}]}}}
+
+        def mutate(self, name, **kw):
+            calls.append((name, kw))
+            return {"createIssue": {"issue": {"number": 42, "url": "https://github.com/o/r/issues/42"}}}
+
+    pr, _ = _fake_pr()
+    key, url = github_issues.create_issue(GH(), GitHubIssuesConfig(labels=["follow-up"]), pr, pr.threads, {"T1": "Fix it"}, {})
+    assert (key, url) == ("#42", "https://github.com/o/r/issues/42")
+    (_, target), (_, sent) = calls
+    assert target == {"owner": pr.ref.owner, "repo": pr.ref.repo}
+    assert sent["labelIds"] == ["L1"] and sent["title"].startswith(f"Follow-up from PR #{pr.ref.number}")
+    assert "[Fix it](" in sent["body"] and "@" not in sent["body"]
+
+    # Another repository: the key names it, and an unknown label is refused.
+    key, _ = github_issues.create_issue(GH(), GitHubIssuesConfig(repo="acme/tracker"), pr, pr.threads, {}, {})
+    assert key == "acme/tracker#42"
+    with pytest.raises(github_issues.GitHubIssuesError, match="no label 'nope'"):
+        github_issues.create_issue(GH(), GitHubIssuesConfig(labels=["nope"]), pr, pr.threads, {}, {})
+
+
+def test_issue_tracker_choice_follows_what_is_set_up():
+    from reviewr.config import Config, GitHubIssuesConfig, JiraConfig
+
+    jira = JiraConfig(base_url="https://x.atlassian.net", project="MOS")
+    assert Config().issue_tracker is None
+    assert Config(jira=jira).issue_tracker == "jira"  # settings from before the choice
+    both = Config(jira=jira, github_issues=GitHubIssuesConfig(), issue_tracker="github")
+    assert both.issue_tracker == "github"
+    assert Config(github_issues=GitHubIssuesConfig(), issue_tracker="jira").issue_tracker == "github"

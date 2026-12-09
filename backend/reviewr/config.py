@@ -141,6 +141,12 @@ class JiraConfig(BaseModel):
     email: str | None = None  # the API token is in the Keychain
 
 
+class GitHubIssuesConfig(BaseModel):
+    # "owner/repo" for every follow-up issue; None: the pull request's own repository.
+    repo: str | None = None
+    labels: list[str] = Field(default_factory=list)
+
+
 class LLMConfig(BaseModel):
     model: str = "claude-opus-5-5"
     effort: str = "medium"
@@ -165,6 +171,9 @@ class Config(BaseModel):
     llm: LLMConfig = Field(default_factory=LLMConfig)
     ai: AIConfig = Field(default_factory=AIConfig)
     jira: JiraConfig | None = None
+    github_issues: GitHubIssuesConfig | None = None
+    # Where Plan's follow-up issue goes by default: one of the trackers set up above.
+    issue_tracker: Literal["jira", "github"] | None = None
     # Guidance for every repo's AI steps (step -> text), after reviewr's built-in guidance.
     guidance: dict[str, str] = Field(default_factory=dict)
     data_dir: Path = Path("~/.local/share/reviewr")
@@ -174,6 +183,11 @@ class Config(BaseModel):
         self.workspace_dir = expand_path(self.workspace_dir)
         for repo in self.repos.values():
             repo.path = expand_path(repo.path, self.workspace_dir)
+        # Settings from before there was a choice: Jira, if it's set up. A choice whose
+        # tracker was removed falls back to whichever one is left.
+        configured = [t for t, c in (("jira", self.jira), ("github", self.github_issues)) if c is not None]
+        if self.issue_tracker not in configured:
+            self.issue_tracker = configured[0] if configured else None
 
     @field_serializer("workspace_dir", "data_dir")
     def _dump_dir(self, path: Path) -> str:

@@ -99,7 +99,9 @@ export interface CheckRun {
 
 export interface CheckReport { ran_at: string; scope: string[]; runs: CheckRun[] }
 
-export interface JiraIssue { key: string; url: string; thread_ids: string[] }
+export type IssueTrackerId = "jira" | "github";
+/** A follow-up issue filed for deferred threads (ReviewState.jira_issues, named from when Jira was the only tracker). */
+export interface JiraIssue { key: string; url: string; thread_ids: string[]; tracker?: IssueTrackerId }
 
 export interface CleanupItem { path: string; label?: string; size_mb?: number; reason: string; pr?: string }
 export interface CleanupView {
@@ -193,6 +195,8 @@ export interface ConfigData {
   llm: { model: string; effort: string };
   ai: { provider: "claude" | "codex"; codex_model: string | null; claude_auth: "ant" | "api_key" };
   jira: { base_url: string; project: string; issue_type: string; email: string | null } | null;
+  github_issues: { repo: string | null; labels: string[] } | null;
+  issue_tracker: IssueTrackerId | null;
   guidance: Record<string, string>;
   data_dir: string;
 }
@@ -222,7 +226,11 @@ export interface SetupSession {
 }
 export interface SetupView { needed: string | null; running: boolean; workspace_dir: string; session: SetupSession | null }
 
-export interface AppConfig { editors: string[]; default_editor: string; model: string; jira_project: string | null }
+export interface AppConfig {
+  editors: string[]; default_editor: string; model: string; jira_project: string | null;
+  /** Trackers Plan can file in, the chosen one first. `target`: the Jira project, or the GitHub repository (null: the PR's own). */
+  issue_trackers: { id: IssueTrackerId; label: string; target: string | null }[];
+}
 
 export function parsePrRef(text: string): PRRef | null {
   const m =
@@ -438,6 +446,8 @@ export const api = {
   /** Writes the agent's patch into your checkout as uncommitted edits; the item becomes yours. */
   adjust: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/adjust`, send("POST")),
   runChecks: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/checks`, send("POST")),
+  createIssue: (r: PRRef, tracker: IssueTrackerId, threadIds?: string[]) =>
+    call<ReviewState>(`${base(r)}/issue`, send("POST", { tracker, thread_ids: threadIds ?? null })),
   createJira: (r: PRRef, threadIds?: string[]) =>
     call<ReviewState>(`${base(r)}/jira`, send("POST", { thread_ids: threadIds ?? null })),
   config: () => call<AppConfig>("/api/config"),
