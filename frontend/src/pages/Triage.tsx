@@ -4,7 +4,10 @@ import type { PRContext } from "../App";
 import { ApiError, api, type Decision, type ReviewState, type StaleTrace, type Thread } from "../api";
 import { DiffView, Snippet } from "../components/Code";
 import { GitHubLink, OpenInEditor } from "../components/Brand";
-import { ArrowRightIcon, ArrowUpIcon, CommentIcon, InfoCircleIcon, LinkIcon, SparkleIcon, StaleGlyph } from "../components/Icons";
+import {
+  ArrowRightIcon, ArrowUpIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CommentIcon, InfoCircleIcon, LinkIcon, SparkleIcon,
+  StaleGlyph,
+} from "../components/Icons";
 import { KeyHelp } from "../components/KeyHelp";
 import { PaneHandle, PaneToggle, Rail, RailButton, usePane, type Pane } from "../components/Pane";
 import { Clamp } from "../components/Clamp";
@@ -36,7 +39,8 @@ function groupThreads(open: Thread[], state: ReviewState): Group[] {
     groups.push({ key: d, decision: d, threads: open.filter((t) => !t.is_outdated && groupOf(t) === d) });
   }
   groups.push({ key: "none", threads: open.filter((t) => !t.is_outdated && !groupOf(t)) });
-  return groups.filter((g) => g.threads.length);
+  const byFile = (a: Thread, b: Thread) => a.path.localeCompare(b.path) || (threadLine(a) ?? 0) - (threadLine(b) ?? 0);
+  return groups.filter((g) => g.threads.length).map((g) => ({ ...g, threads: [...g.threads].sort(byFile) }));
 }
 
 export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
@@ -67,6 +71,19 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
   const left = usePane("triage-queue", 300, 200, 520);
   const right = usePane("triage-side", 340, 260, 600);
 
+  const pos = selected ? ordered.findIndex((t) => t.id === selected.id) + 1 : 0;
+  const go = (dir: number) => { const n = ordered[pos - 1 + dir]; if (n) select(n.id); };
+  // From the rail: open the list with that category unfolded, scrolled to it.
+  const openGroup = (k: string) => {
+    left.setCollapsed(false);
+    setFolded((f) => { const n = new Set(f); n.delete(k); return n; });
+    requestAnimationFrame(() => document.getElementById(`queue-${k}`)?.scrollIntoView({ block: "start" }));
+  };
+  // Files with more than one thread in a big category fold under a file row. The file
+  // with the open thread is always open, like a folded category keeps its open thread.
+  const [openFiles, setOpenFiles] = useState<Set<string>>(new Set());
+  const toggleFile = (k: string) => setOpenFiles((f) => { const n = new Set(f); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+
   const noSuggestions = Object.keys(state.suggestions).length === 0;
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const toggleQueue = (k: string) => {
@@ -82,20 +99,24 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
         {left.collapsed ? (
           <Rail label="Threads">
             <PaneToggle pane={left} side="left" name="threads" />
+            {view === "card" && selected && (
+              <div className="rail-nav">
+                <RailButton label="Previous thread (K)" onClick={() => go(-1)}><ChevronUpIcon size={16} /></RailButton>
+                <span className="rail-pos" aria-label={`Thread ${pos} of ${ordered.length}`}>{pos}<span>/{ordered.length}</span></span>
+                <RailButton label="Next thread (J)" onClick={() => go(1)}><ChevronDownIcon size={16} /></RailButton>
+              </div>
+            )}
             {groups.map((g) => {
               const rows = g.threads.filter(visible);
               if (!rows.length) return null;
+              const Glyph = CATEGORY[g.key].glyph;
               return (
-                <div key={g.key} className={`rail-group tc-${g.key}`} title={CATEGORY[g.key].label}>
-                  {rows.map((t) => {
-                    const d = state.decisions[t.id];
-                    return (
-                      <RailButton key={t.id} label={threadTitle(t, state)} current={t.id === selected?.id && view === "card"}
-                        onClick={() => { setViewSaved("card"); select(t.id); }}>
-                        {d ? <DecisionKey decision={d.decision} look="chosen" /> : <span className="cat-dot" aria-hidden="true" />}
-                      </RailButton>
-                    );
-                  })}
+                <div key={g.key} className={`rail-group tc-${g.key}`}>
+                  <RailButton label={`${CATEGORY[g.key].label} · ${rows.length}`} badge={rows.length}
+                    current={!!selected && g.threads.some((t) => t.id === selected.id)}
+                    onClick={() => openGroup(g.key)}>
+                    <Glyph size={18} className="rail-glyph" />
+                  </RailButton>
                 </div>
               );
             })}
@@ -124,24 +145,48 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
           const isFolded = folded.has(g.key);
           // A folded group still shows the thread that's open in the card.
           const rows = isFolded ? all.filter((t) => t.id === selected?.id && view === "card") : all;
+          const row = (t: Thread, nested = false) => {
+            const d = state.decisions[t.id];
+            const sel = t.id === selected?.id && view === "card";
+            return (
+              <button key={t.id} className={`qrow${sel ? " sel" : ""}${nested ? " nested" : ""}`}
+                aria-current={sel ? "true" : undefined}
+                title={`${t.path}:${threadLine(t) ?? ""}`}
+                onClick={() => { setViewSaved("card"); select(t.id); }}>
+                {d ? <DecisionKey decision={d.decision} look="chosen" className="qkey" /> : <span className="qkey" aria-hidden="true" />}
+                <span className="grow min0 qtitle">{threadTitle(t, state)}</span>
+                {d && <span className="sr-only">Decided: {decisionLabel(d.decision)}</span>}
+              </button>
+            );
+          };
+          // Up to SHOW threads, or every thread in its own file: a plain list. Otherwise one
+          // row per file, folded, with its threads under it.
+          const files = new Map<string, Thread[]>();
+          for (const t of rows) files.set(t.path, [...(files.get(t.path) ?? []), t]);
+          const byFile = all.length > SHOW && files.size < rows.length;
           return (
-            <div key={g.key} className={`tc-${g.key}`}>
+            <div key={g.key} id={`queue-${g.key}`} className={`tc-${g.key}`}>
               <button type="button" className="queue-group" onClick={() => toggleQueue(g.key)} aria-expanded={!isFolded}>
                 <span className="cat-dot" aria-hidden="true" />
                 <span className="grow">{CATEGORY[g.key].label}</span>
-                <span className="queue-n">{g.threads.length}</span>
+                <span className="queue-n">{all.length}</span>
               </button>
-              {rows.map((t) => {
-                const d = state.decisions[t.id];
+              {!byFile ? rows.map((t) => row(t)) : [...files].map(([path, ts]) => {
+                const k = `${g.key}|${path}`;
+                const hasSel = ts.some((t) => t.id === selected?.id);
+                const isOpen = hasSel || openFiles.has(k);
+                const name = path.split("/").pop();
                 return (
-                  <button key={t.id} className={`qrow ${t.id === selected?.id && view === "card" ? "sel" : ""}`}
-                    aria-current={t.id === selected?.id && view === "card" ? "true" : undefined}
-                    title={`${t.path}:${threadLine(t) ?? ""}`}
-                    onClick={() => { setViewSaved("card"); select(t.id); }}>
-                    {d ? <DecisionKey decision={d.decision} look="chosen" className="qkey" /> : <span className="qkey" aria-hidden="true" />}
-                    <span className="grow min0 qtitle">{threadTitle(t, state)}</span>
-                    {d && <span className="sr-only">Decided: {decisionLabel(d.decision)}</span>}
-                  </button>
+                  <div key={k} className="qfile-group">
+                    {/* A file with one thread opens it straight away. */}
+                    <button type="button" className="qfile" aria-expanded={isOpen} title={path} disabled={hasSel}
+                      onClick={() => (ts.length === 1 ? (setViewSaved("card"), select(ts[0].id)) : toggleFile(k))}>
+                      {isOpen ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />}
+                      <span className="grow min0 truncate mono">{name}</span>
+                      <span className="queue-n">{ts.length}</span>
+                    </button>
+                    {isOpen && ts.map((t) => row(t, true))}
+                  </div>
                 );
               })}
             </div>
