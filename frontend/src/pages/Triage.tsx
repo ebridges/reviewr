@@ -240,6 +240,8 @@ function ThreadCard({ ctx, thread, prefix, side, stepDone, position, onDone, onN
   const d = state.decisions[thread.id];
   const editor = useEditor();
   const [note, setNote] = useState(d?.note ?? "");
+  // The reply composer can save the note too; follow it so saving here doesn't send an old one.
+  useEffect(() => setNote(d?.note ?? ""), [d?.note]);
   const [choice, setChoice] = useState<Decision | null>(null);
   const [status, setStatus] = useState<string>();
   const undecidedSimilar = (s?.similar ?? []).filter((id) => pr.threads.some((t) => t.id === id && !t.is_resolved));
