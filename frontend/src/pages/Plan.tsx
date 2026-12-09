@@ -11,20 +11,6 @@ import { DecisionKey, PathChip, SegmentBar, StatusDots, decisionSegments, itemPr
 import { api, type Decision, type PullRequest, type ReviewState, type Thread, type WorkItem } from "../api";
 import { excerpt, plural, prHref, threadTitle, useAIName, usePathPrefix } from "../lib";
 
-export const STATUS_LABEL: Record<WorkItem["status"], string> = {
-  pending: "Not started",
-  drafting: "Drafting",
-  ready: "Patch ready",
-  failed: "Draft failed",
-  committed: "Committed",
-};
-
-export function itemStatus(w: WorkItem) {
-  if (w.mode === "me" && w.status !== "committed") return "Yours";
-  if (w.status === "ready" && !w.patch.trim()) return "No changes";
-  return STATUS_LABEL[w.status];
-}
-
 /** Work items shown before "Show N more". */
 const SHOW_ITEMS = 10;
 

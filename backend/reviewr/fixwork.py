@@ -287,6 +287,27 @@ def accept_patch(store: Store, cfg: Config, pr: PullRequest, item_id: int, messa
 
 # Checks (lint and tests for the item's files)
 
+def adjust_patch(store: Store, cfg: Config, pr: PullRequest, item_id: int) -> ReviewState:
+    """"Adjust in editor": write the agent's patch into your checkout as uncommitted
+    edits, and make the item yours, so you change it in your editor and commit it."""
+    item = store.get_state(pr.ref).item(item_id)
+    if item.mode != "agent" or item.status != "ready" or not item.patch.strip():
+        raise ValueError("There's no agent patch to adjust.")
+    try:
+        git.apply_to_worktree(work_worktree(cfg, pr), item.patch)
+    except git.GitError as e:
+        raise ValueError(
+            "The patch doesn't apply to your checkout: the files it changes have uncommitted edits "
+            "or changed since the draft. Commit or stash them, or redraft."
+        ) from e
+
+    def yours(s: ReviewState) -> None:
+        it = s.item(item_id)
+        it.mode, it.status, it.patch, it.checks, it.check_report = "me", "pending", "", {}, None
+
+    return store.update_state(pr.ref, yours)
+
+
 def _failed_report(message: str) -> CheckReport:
     return CheckReport(
         ran_at=datetime.now(UTC), scope=[],

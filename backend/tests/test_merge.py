@@ -469,3 +469,23 @@ def test_trace_fetches_the_commit_a_stale_comment_was_on(setup):
     trace = res.json()
     assert trace["status"] == "edited" and "-    return 'yo ' + name" in trace["diff"]
     assert g.has_commit(clone, old)
+
+
+def test_adjust_takes_the_agents_patch_into_your_checkout(setup, tmp_path):
+    """Fix page, "Adjust in editor": the patch becomes your uncommitted edits, and the item yours."""
+    from reviewr import fixwork
+    from reviewr.state import WorkItem
+    from reviewr.store import Store
+
+    cfg, pr, clone = setup
+    st = Store(tmp_path / "s.sqlite3")
+    patch = ("diff --git a/same.py b/same.py\n--- a/same.py\n+++ b/same.py\n@@ -1 +1 @@\n-a = 2\n+a = 3\n")
+    st.update_state(pr.ref, lambda s: s.plan.append(WorkItem(id=1, title="x", thread_ids=[], status="ready", patch=patch)))
+    head = sh(clone, "rev-parse", "HEAD").strip()
+    fixwork.adjust_patch(st, cfg, pr, 1)
+    assert (clone / "same.py").read_text() == "a = 3\n"
+    assert sh(clone, "rev-parse", "HEAD").strip() == head
+    item = st.get_state(pr.ref).item(1)
+    assert (item.mode, item.status, item.patch) == ("me", "pending", "")
+    with pytest.raises(ValueError, match="no agent patch"):
+        fixwork.adjust_patch(st, cfg, pr, 1)

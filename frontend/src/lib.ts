@@ -98,16 +98,6 @@ export function threadTitle(t: Thread, state?: ReviewState): string {
   return excerpt(line, 90);
 }
 
-/** What happens to a thread after each decision, shown under the decision buttons. */
-export const DECISION_HELP: Record<Decision, string> = {
-  fix: "Goes into a work item in Plan. The commit that fixes it is linked in your reply, and the thread is resolved.",
-  reply: "No code change. {ai} drafts an answer from the code and your note. It's posted in Respond and the thread stays open.",
-  push_back: "No code change. Say why the code should stay as it is; {ai} turns that into a short reply. It's posted in Respond and the thread stays open for the reviewer.",
-  already_done: "No code change. Your reply points at the change that already addressed it, and the thread is resolved.",
-  defer: "No code change. Filed in Jira from Plan, and your reply names the issue. The thread stays open.",
-  no_action: "Nothing to change and nothing to say, such as your own notes for reviewers. No reply is posted and the thread is left as it is.",
-};
-
 export const where = (t: Thread) => `${t.path}:${t.line ?? t.original_line ?? "?"}`;
 
 export function storageGet(key: string): string | null {

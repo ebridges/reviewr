@@ -429,6 +429,8 @@ export const api = {
   draft: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/draft`, send("POST")),
   accept: (r: PRRef, id: number, message: string, allowConflicts = false) =>
     call<ReviewState>(`${base(r)}/plan/${id}/accept`, send("POST", { message, allow_conflicts: allowConflicts })),
+  /** Writes the agent's patch into your checkout as uncommitted edits; the item becomes yours. */
+  adjust: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/adjust`, send("POST")),
   runChecks: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/checks`, send("POST")),
   createJira: (r: PRRef, threadIds?: string[]) =>
     call<ReviewState>(`${base(r)}/jira`, send("POST", { thread_ids: threadIds ?? null })),

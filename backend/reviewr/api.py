@@ -444,6 +444,14 @@ def post_accept(owner: str, repo: str, number: int, item_id: int, req: CommitReq
         raise HTTPException(409, str(e)) from e
 
 
+@app.post(PR + "/plan/{item_id}/adjust")
+def post_adjust(owner: str, repo: str, number: int, item_id: int) -> ReviewState:
+    """Take the agent's patch into your checkout as uncommitted edits; the item becomes yours."""
+    ref = _ref(owner, repo, number)
+    _need_clone(ref)
+    return _plan_call(fixwork.adjust_patch, store(), load_config(), _load_pr(ref), item_id)
+
+
 @app.post(PR + "/plan/{item_id}/checks")
 def post_run_checks(owner: str, repo: str, number: int, item_id: int) -> ReviewState:
     """Lint and tests for the item's changed files only (never end-to-end suites)."""
