@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { api, type WorkStatus } from "../api";
-import { storageGet } from "../lib";
+import { useEditor } from "../lib";
 import { OpenInEditorIcon } from "./Brand";
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, CopyIcon, FolderIcon, GitBranchIcon, PencilIcon } from "./Icons";
 import { wrongBranch, type Workspace } from "./useWorkspace";
@@ -12,7 +12,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  *  GitHub. Checking out creates reviewr's own worktree if you have no checkout of the
  *  branch; it doesn't open an editor. */
 export function BranchSection({ ws }: { ws: Workspace }) {
-  const editor = storageGet("reviewr:editor") || "vscode";
+  const editor = useEditor();
   const [note, setNote] = useState<string>();
   const w = ws.work.data;
   const name = w?.branch ?? w?.expected_branch ?? "";
@@ -72,7 +72,7 @@ export function BranchSection({ ws }: { ws: Workspace }) {
 
 /** No clone of the repo yet: one button clones it (or finds a clone under the workspace
  *  folder), checks out the branch and installs its dependencies. A clone you already
- *  have elsewhere is added under Settings → Workspace. */
+ *  have elsewhere is added under Settings → Repositories. */
 function CloneButton({ ws }: { ws: Workspace }) {
   const sv = ws.setup.data;
   const { owner, repo } = ws.prRef;

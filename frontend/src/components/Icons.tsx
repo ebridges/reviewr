@@ -83,3 +83,7 @@ export const ReplyGlyph = (p: P) => <Icon size={15} strokeWidth={1.8} {...p}><pa
 export const ShieldGlyph = (p: P) => <Icon size={15} strokeWidth={1.8} {...p}><path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z" /></Icon>;
 export const CheckGlyph = (p: P) => <Icon size={15} strokeWidth={1.8} {...p}><path d="M5 12l4 4 10-10" /></Icon>;
 export const DashGlyph = (p: P) => <Icon size={15} strokeWidth={1.8} {...p}><circle cx="12" cy="12" r="9" /><path d="M8 12h8" /></Icon>;
+export const XIcon = (p: P) => <Icon size={14} strokeWidth={2.5} {...p}><path d="M18 6 6 18" /><path d="m6 6 12 12" /></Icon>;
+export const LockIcon = (p: P) => <Icon size={14} {...p}><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></Icon>;
+export const SettingsFileIcon = (p: P) => <Icon size={16} {...p}><path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4" /><path d="M9 13h6" /><path d="M9 17h4" /></Icon>;
+export const PlusIcon = (p: P) => <Icon size={14} strokeWidth={2.5} {...p}><path d="M12 5v14" /><path d="M5 12h14" /></Icon>;

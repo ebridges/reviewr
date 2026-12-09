@@ -15,7 +15,7 @@ import {
 } from "../components/Icons";
 import { Avatar, ClaudeNote, Hint, MiniStep, PathChip, StatusDots, itemProgress, threadLine } from "../components/Visual";
 import { wrongBranch } from "../components/useWorkspace";
-import { plainText, plural, prHref, storageGet, threadTitle, useAIName, usePathPrefix } from "../lib";
+import { plainText, plural, prHref, threadTitle, useAIName, useEditor, usePathPrefix } from "../lib";
 import { EditConflicts, EditsConflictPrompt } from "../components/EditConflicts";
 
 type StepState = "done" | "now" | "todo";
@@ -97,10 +97,6 @@ function FixTree({ ctx, current }: { ctx: PRContext; current: WorkItem }) {
   );
 }
 
-function useEditor() {
-  const config = useQuery({ queryKey: ["config"], queryFn: api.config });
-  return storageGet("reviewr:editor") || config.data?.default_editor || "vscode";
-}
 
 const threadsOf = (pr: PullRequest, item: WorkItem) =>
   item.thread_ids.map((id) => pr.threads.find((t) => t.id === id)).filter((t): t is Thread => !!t);

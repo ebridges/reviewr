@@ -107,6 +107,13 @@ export function storageSet(key: string, value: string) {
   try { localStorage.setItem(key, value); } catch { /* storage unavailable */ }
 }
 
+/** The editor files open in: Settings → Editors or the header switch. One value,
+ *  saved in the settings, so every page and the switch agree. */
+export function useEditor(): string {
+  const q = useQuery({ queryKey: ["config"], queryFn: api.config, staleTime: 60_000 });
+  return q.data?.default_editor ?? "vscode";
+}
+
 /** "Claude" or "Codex": whichever AI is selected in the header. Shares the header
  *  switch's query, so labels change as soon as you switch. */
 export function useAIName(): string {

@@ -110,6 +110,8 @@ export interface CleanupView {
     worktrees_keep: CleanupItem[];
     open_prs: string[];
     unknown_prs: string[];
+    /** "owner/repo#1: why": PRs whose clone couldn't be read; nothing of theirs is removed. */
+    skipped?: string[];
   };
   remove_mb: number;
   keep_mb: number;
@@ -207,6 +209,8 @@ export interface Settings {
   jira: { configured: boolean; base_url?: string; project?: string; issue_type?: string; user?: string; error?: string };
   guidance: Record<string, { label: string; builtin: string }>;
   settings_path: string;
+  /** Whether each editor's command is on PATH. */
+  editors_found: Record<string, boolean>;
 }
 
 // Workspace setup (backend/reviewr/workspace.py)
@@ -437,6 +441,7 @@ export const api = {
   createJira: (r: PRRef, threadIds?: string[]) =>
     call<ReviewState>(`${base(r)}/jira`, send("POST", { thread_ids: threadIds ?? null })),
   config: () => call<AppConfig>("/api/config"),
+  setEditor: (editor: string) => call<AppConfig>("/api/config/editor", send("PUT", { editor })),
   ai: () => call<AIStatus>("/api/ai"),
   setAI: (provider: "claude" | "codex") => call<AIStatus>("/api/ai", send("PUT", { provider })),
   cleanupPlan: () => call<CleanupView>("/api/cleanup"),
@@ -463,6 +468,8 @@ export const api = {
   open: (r: PRRef, opts: { path?: string; line?: number | null; editor: string }) =>
     call<{ argv: string[] }>(`${base(r)}/open`, send("POST", opts)),
   settings: () => call<Settings>("/api/settings"),
+  revealLocation: (location: "workspace" | "storage" | "settings") =>
+    call<{ path: string }>("/api/settings/reveal", send("POST", { location })),
   saveConfig: (cfg: ConfigData) => call<Settings>("/api/settings/config", send("PUT", cfg)),
   setSecret: (name: SecretName, value: string) => call<Settings>(`/api/settings/secrets/${name}`, send("PUT", { value })),
   deleteSecret: (name: SecretName) => call<Settings>(`/api/settings/secrets/${name}`, send("DELETE")),

@@ -11,7 +11,7 @@ import {
   Avatar, CATEGORY, CategoryHeader, DecisionKey, Hint, MiniStep, PathChip, SuggestedTag, threadLine, type CategoryKey,
 } from "../components/Visual";
 import {
-  DECISIONS, DECISION_STEPS, decisionLabel, excerpt, plainText, plural, prHref, storageGet, storageSet, threadTitle,
+  DECISIONS, DECISION_STEPS, decisionLabel, excerpt, plainText, plural, prHref, storageGet, storageSet, threadTitle, useEditor,
   useAIName, usePathPrefix,
 } from "../lib";
 
@@ -143,10 +143,6 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
   );
 }
 
-function useEditor() {
-  const config = useQuery({ queryKey: ["config"], queryFn: () => fetch("/api/config").then((r) => r.json()) });
-  return storageGet("reviewr:editor") || config.data?.default_editor || "vscode";
-}
 
 function ThreadCard({ ctx, thread, prefix, position, onDone, onNav }: {
   ctx: PRContext; thread: Thread; prefix: string; position: { n: number; of: number };
