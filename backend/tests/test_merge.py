@@ -508,6 +508,7 @@ def test_draft_records_its_prompt_and_clearing_the_patch_clears_it(setup, monkey
         return "Set a to 3."
 
     monkeypatch.setattr(fixwork, "run_agent", agent)
+    monkeypatch.setattr(fixwork, "run_agent_with_summary", lambda *a, **k: (agent(*a, **k),) * 2)
     monkeypatch.setattr(fixwork, "check_patch", lambda *a, **k: {})
 
     def wait():

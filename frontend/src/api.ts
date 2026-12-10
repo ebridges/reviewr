@@ -76,6 +76,8 @@ export interface WorkItem {
   edit_conflicts: string[];
   error: string | null;
   agent_log: string;
+  /** The agent's final "what I changed" reply; agent_log also has its narration while working. */
+  agent_summary?: string;
   instruction: string;
   prompt: string | null;
   /** The prompt the current patch was drafted from; null without a patch, or for older items. */

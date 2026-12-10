@@ -113,10 +113,13 @@ const threadsOf = (pr: PullRequest, item: WorkItem) =>
  *  before names: that would notify them from the commit. */
 function commitMessage(pr: PullRequest, state: ReviewState, item: WorkItem): string {
   const threads = threadsOf(pr, item);
-  // What changed: the agent's own summary, or for several threads their titles. One
-  // thread's title would only repeat the item's.
-  const summary = item.agent_log.trim()
-    ? plainText(item.agent_log.trim().split(/\n\s*\n/)[0]).replace(/\s+/g, " ").slice(0, 300)
+  // What changed: the agent's final summary, or for several threads their titles (one
+  // thread's title would only repeat the item's). Never the agent's narration while it
+  // worked ("Now I'll check for tests"), which is what the log starts with. Drafts from
+  // before agent_summary existed: the log's last paragraph, where the summary is.
+  const final = item.agent_summary?.trim() || item.agent_log.trim().split(/\n\s*\n/).pop() || "";
+  const summary = final
+    ? plainText(final).replace(/\s+/g, " ").slice(0, 300)
     : threads.length > 1 ? [...new Set(threads.map((t) => threadTitle(t, state)))].filter((x) => x !== item.title).join("; ") : "";
   const byReviewer = new Map<string, string[]>();
   for (const t of threads) {

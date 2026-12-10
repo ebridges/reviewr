@@ -106,7 +106,7 @@ with one short paragraph saying what you changed and anything you weren't sure a
 MAX_TURNS = 80
 
 
-def _run_claude(worktree: Path, prompt: str, model: str, slug: str | None) -> str:
+def _run_claude(worktree: Path, prompt: str, model: str, slug: str | None) -> tuple[str, str]:
     from reviewr.llm.client import LLMError, anthropic_client
 
     cfg = load_config()
@@ -143,7 +143,10 @@ def _run_claude(worktree: Path, prompt: str, model: str, slug: str | None) -> st
             raise AgentError("Claude's reply was cut off (max_tokens). Try a smaller work item.")
         calls = [b for b in response.content if b.type == "tool_use"]
         if not calls:
-            return "\n\n".join(notes)
+            # The last reply is the summary the prompt asks for; earlier text is narration
+            # while it worked ("Now I'll check the tests").
+            final = "\n\n".join(b.text for b in response.content if b.type == "text" and b.text.strip())
+            return "\n\n".join(notes), final
         results = []
         for call in calls:
             try:
@@ -160,7 +163,7 @@ def _run_claude(worktree: Path, prompt: str, model: str, slug: str | None) -> st
 CODEX_TIMEOUT_S = 1800
 
 
-def _run_codex(worktree: Path, prompt: str) -> str:
+def _run_codex(worktree: Path, prompt: str) -> tuple[str, str]:
     with tempfile.TemporaryDirectory(prefix="reviewr-codex-agent-") as tmp:
         last = Path(tmp) / "last.txt"
         argv = [
@@ -177,12 +180,19 @@ def _run_codex(worktree: Path, prompt: str) -> str:
             raise AgentError(f"Codex didn't finish within {CODEX_TIMEOUT_S // 60} minutes.") from e
         if proc.returncode != 0:
             raise AgentError(f"Codex failed (exit {proc.returncode}): {(proc.stderr or proc.stdout).strip()[-600:]}")
-        return last.read_text() if last.exists() else ""
+        text = last.read_text() if last.exists() else ""
+        return text, text  # Codex's last message is its summary
 
 
 def run_agent(worktree: Path, prompt: str, model: str, slug: str | None = None) -> str:
     """Draft changes in `worktree` with the current provider. `model` is the Claude model;
-    `slug` picks the repo's guidance."""
+    `slug` picks the repo's guidance. Returns everything the agent said."""
+    return run_agent_with_summary(worktree, prompt, model, slug)[0]
+
+
+def run_agent_with_summary(worktree: Path, prompt: str, model: str, slug: str | None = None) -> tuple[str, str]:
+    """As run_agent, and also the agent's final reply on its own: the "what I changed"
+    paragraph the prompt asks for, which a commit message can use."""
     if ai.current() == "codex":
         return _run_codex(worktree, with_guidance(prompt, "agent", slug, root=worktree))
     return _run_claude(worktree, prompt, model, slug)

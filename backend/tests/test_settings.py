@@ -178,9 +178,10 @@ def test_agent_loop_runs_tools_and_returns_errors_to_claude(tmp_path: Path, monk
     (repo / "a.py").write_text("x = 1\n")
     fake = _FakeClient(repo)
     monkeypatch.setattr(llm_client, "anthropic_client", lambda: fake)
-    out = agent.run_agent(repo, "Change x to 2.", "claude-opus-5-5")
+    out, summary = agent.run_agent_with_summary(repo, "Change x to 2.", "claude-opus-5-5")
     assert (repo / "a.py").read_text() == "x = 2\n"
     assert "Changed x to 2." in out
+    assert summary == "Changed x to 2."  # the final reply alone, not narration from earlier turns
     second = fake.requests[1]["messages"]
     results = second[-1]["content"]
     assert [r["tool_use_id"] for r in results] == ["t1", "t2"]  # both results in one message

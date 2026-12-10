@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from reviewr import envs, git
-from reviewr.agent import prompt_for, run_agent
+from reviewr.agent import prompt_for, run_agent, run_agent_with_summary
 from reviewr.checks import CheckReport, CheckRun, run_checks
 from reviewr.config import Config
 from reviewr.llm.check import check_patch
@@ -234,13 +234,14 @@ def _draft_job(store: Store, cfg: Config, pr: PullRequest, item_id: int, work: P
         item = state.item(item_id)
         git.create_draft_worktree(repo_cfg.path, draft, git.head_sha(work))
         prompt = prompt_for(pr, state, item)
-        agent_log = run_agent(draft, prompt, cfg.llm.model, pr.ref.slug)
+        agent_log, agent_summary = run_agent_with_summary(draft, prompt, cfg.llm.model, pr.ref.slug)
         patch = git.working_diff(draft, exclude=envs.provided_paths(repo_cfg))
         thread_checks = check_patch(pr, item.thread_ids, patch, cfg.llm)
 
         def drafted(s: ReviewState) -> None:
             it = s.item(item_id)
             it.patch, it.checks, it.agent_log, it.checks_running = patch, thread_checks, agent_log, True
+            it.agent_summary = agent_summary
             it.drafted_prompt = prompt  # what "Patch below matches this brief" compares with
 
         store.update_state(pr.ref, drafted)

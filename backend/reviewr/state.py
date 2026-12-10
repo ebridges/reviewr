@@ -92,6 +92,9 @@ class WorkItem(BaseModel):
     commit_sha: str | None = None
     error: str | None = None
     agent_log: str = ""
+    # The agent's final "what I changed" reply (agent_log also has its narration while it
+    # worked). The commit message's 🔧 line uses it.
+    agent_summary: str = ""
     instruction: str = ""
     prompt: str | None = None  # your edited agent prompt; None means the generated default
     # The prompt the current patch was drafted from; None when there's no agent patch (or
