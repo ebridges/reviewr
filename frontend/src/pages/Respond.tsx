@@ -177,7 +177,6 @@ function Submitted({ pr, last, rounds }: { pr: PullRequest; last: SubmittedRevie
     <div className="stack-gap">
       <section className="done-hero" aria-labelledby="done-title">
         <div className="done-mark" aria-hidden="true">
-          <span className="done-burst">{Array.from({ length: 12 }, (_, i) => <i key={i} style={{ ["--i" as string]: i }} />)}</span>
           <CheckCircleIcon size={56} />
         </div>
         <h1 id="done-title">Review round done</h1>
