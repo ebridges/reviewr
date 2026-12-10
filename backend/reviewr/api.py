@@ -34,7 +34,7 @@ from reviewr import (
     submit,
     workspace,
 )
-from reviewr.agent import agent_prompt
+from reviewr.agent import agent_prompt, input_changes, prompt_inputs
 from reviewr.config import (
     GUIDANCE_STEPS,
     Config,
@@ -389,7 +389,9 @@ def get_item_prompt(owner: str, repo: str, number: int, item_id: int) -> dict:
     pr, state = _load_pr(ref), store().get_state(ref)
     item = state.item(item_id)
     default = agent_prompt(pr, state, item)
-    return {"prompt": item.prompt or default, "default": default, "edited": item.prompt is not None}
+    changes = input_changes(item.drafted_inputs, prompt_inputs(pr, state, item)) if item.patch else []
+    return {"prompt": item.prompt or default, "default": default, "edited": item.prompt is not None,
+            "changes": changes}
 
 
 @app.post(PR + "/plan/{item_id}/already-done")

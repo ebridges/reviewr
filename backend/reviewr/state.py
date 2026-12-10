@@ -93,6 +93,7 @@ class AgentDraft(BaseModel):
     # Set by "Adjust in editor": the draft that was written into your checkout.
     adjusted_from: AgentDraft | None = None
     drafted_prompt: str | None = None
+    drafted_inputs: dict | None = None
 
 
 class WorkItem(BaseModel):
@@ -118,6 +119,11 @@ class WorkItem(BaseModel):
     # The prompt the current patch was drafted from; None when there's no agent patch (or
     # it was drafted before reviewr recorded this).
     drafted_prompt: str | None = None
+    # What the patch was drafted from, as agent.prompt_inputs() records it: the threads'
+    # comments, your notes, the instruction and any prompt you wrote. The Fix page says
+    # the patch is out of date only when one of these changed, not when a line number or
+    # reviewr's prompt template did. None for drafts made before reviewr recorded this.
+    drafted_inputs: dict | None = None
     check_report: CheckReport | None = None
     checks_running: bool = False
     proposed_fix: ProposedFix | None = None
@@ -180,7 +186,7 @@ class ReviewState(BaseModel):
         keep.title = title or keep.title
         keep.instruction = "\n".join(w.instruction for w in items if w.instruction)
         keep.status, keep.patch, keep.error, keep.prompt, keep.checks = "pending", "", None, None, {}
-        keep.drafted_prompt = None
+        keep.drafted_prompt = keep.drafted_inputs = None
         keep.check_report = None
         self.plan = [w for w in self.plan if w.id == keep.id or w.id not in wanted]
         return keep

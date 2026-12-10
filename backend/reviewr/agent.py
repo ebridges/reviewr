@@ -93,6 +93,59 @@ def prompt_for(pr: PullRequest, state: ReviewState, item: WorkItem) -> str:
     return item.prompt or agent_prompt(pr, state, item)
 
 
+def prompt_inputs(pr: PullRequest, state: ReviewState, item: WorkItem) -> dict:
+    """What a draft's prompt is made from, minus what changes without changing the ask:
+    line numbers (they move whenever the branch does) and reviewr's own wording. Saved
+    with the patch; input_changes() compares it with the current inputs."""
+    threads = {}
+    for tid in item.thread_ids:
+        t = pr.thread(tid)
+        d = state.decisions.get(tid)
+        threads[tid] = {
+            "comments": {c.id: [c.author, c.body] for c in t.comments},
+            "note": d.note if d else "",
+        }
+    return {"threads": threads, "instruction": item.instruction, "prompt": item.prompt}
+
+
+def input_changes(old: dict | None, new: dict) -> list[str]:
+    """Why a patch drafted from `old` is out of date with `new`, most specific first;
+    empty when nothing that matters changed (or `old` wasn't recorded)."""
+    if old is None:
+        return []
+    out: list[str] = []
+    before, after = old.get("threads", {}), new["threads"]
+    if set(before) != set(after):
+        out.append("The comments in this item changed")
+    new_by: dict[str, int] = {}
+    edited = notes = 0
+    for tid, t in after.items():
+        was = before.get(tid)
+        if was is None:
+            continue
+        for cid, (author, body) in t["comments"].items():
+            if cid not in was["comments"]:
+                new_by[author] = new_by.get(author, 0) + 1
+            elif was["comments"][cid][1] != body:
+                edited += 1
+        notes += was.get("note", "") != t["note"]
+    n = sum(new_by.values())
+    if n == 1:
+        out.append(f"New reply from {next(iter(new_by))}")
+    elif n:
+        who = sorted(new_by)
+        out.append(f"{n} new replies from {who[0]}" if len(who) == 1 else f"{n} new replies")
+    if edited:
+        out.append("A comment was edited" if edited == 1 else f"{edited} comments were edited")
+    if notes:
+        out.append("Your note changed" if notes == 1 else "Your notes changed")
+    if old.get("instruction", "") != new["instruction"]:
+        out.append("The item's instruction changed")
+    if old.get("prompt") != new["prompt"]:
+        out.append("The prompt was edited")
+    return out
+
+
 SYSTEM = """You are a careful software engineer making changes in a git repository to address
 code review comments. The repository is checked out at the PR's branch; paths are relative to
 its root.

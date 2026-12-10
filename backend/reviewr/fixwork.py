@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from reviewr import envs, git
-from reviewr.agent import prompt_for, run_agent, run_agent_with_summary, split_reply
+from reviewr.agent import prompt_for, prompt_inputs, run_agent, run_agent_with_summary, split_reply
 from reviewr.checks import CheckReport, CheckRun, run_checks
 from reviewr.config import Config
 from reviewr.llm.check import check_patch
@@ -219,7 +219,7 @@ def start_draft(store: Store, cfg: Config, pr: PullRequest, item_id: int) -> Non
     def mark(s: ReviewState) -> None:
         item = s.item(item_id)
         item.status, item.error, item.patch, item.checks = "drafting", None, "", {}
-        item.drafted_prompt = None
+        item.drafted_prompt = item.drafted_inputs = None
         item.check_report, item.checks_running = None, False
 
     store.update_state(pr.ref, mark)
@@ -234,6 +234,7 @@ def _draft_job(store: Store, cfg: Config, pr: PullRequest, item_id: int, work: P
         item = state.item(item_id)
         git.create_draft_worktree(repo_cfg.path, draft, git.head_sha(work))
         prompt = prompt_for(pr, state, item)
+        inputs = prompt_inputs(pr, state, item)
         agent_log, final = run_agent_with_summary(draft, prompt, cfg.llm.model, pr.ref.slug)
         agent_summary, agent_notes = split_reply(final)
         patch = git.working_diff(draft, exclude=envs.provided_paths(repo_cfg))
@@ -243,7 +244,8 @@ def _draft_job(store: Store, cfg: Config, pr: PullRequest, item_id: int, work: P
             it = s.item(item_id)
             it.patch, it.checks, it.agent_log, it.checks_running = patch, thread_checks, agent_log, True
             it.agent_summary, it.agent_notes = agent_summary, agent_notes
-            it.drafted_prompt = prompt  # what "Patch below matches this prompt" compares with
+            it.drafted_prompt = prompt
+            it.drafted_inputs = inputs  # what "Patch below matches this prompt" compares with
 
         store.update_state(pr.ref, drafted)
         try:
@@ -314,9 +316,10 @@ def adjust_patch(store: Store, cfg: Config, pr: PullRequest, item_id: int) -> Re
         it.adjusted_from = AgentDraft(
             patch=it.patch, checks=it.checks, agent_log=it.agent_log, agent_summary=it.agent_summary,
             agent_notes=it.agent_notes, drafted_prompt=it.drafted_prompt,
+            drafted_inputs=it.drafted_inputs,
         )
         it.mode, it.status, it.patch, it.checks, it.check_report = "me", "pending", "", {}, None
-        it.drafted_prompt = None
+        it.drafted_prompt = it.drafted_inputs = None
 
     return store.update_state(pr.ref, yours)
 
@@ -348,6 +351,7 @@ def unadjust_patch(store: Store, cfg: Config, pr: PullRequest, item_id: int, kee
         it.mode, it.status, it.patch, it.checks = "agent", "ready", draft.patch, draft.checks
         it.agent_log, it.agent_summary, it.agent_notes = draft.agent_log, draft.agent_summary, draft.agent_notes
         it.drafted_prompt, it.check_report, it.adjusted_from = draft.drafted_prompt, None, None
+        it.drafted_inputs = draft.drafted_inputs
 
     return store.update_state(pr.ref, back)
 

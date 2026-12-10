@@ -455,10 +455,14 @@ function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }
   ctx: PRContext; item: WorkItem; threads: Thread[]; used: boolean; setUsed: (v: boolean) => void;
   stepState: (label: string) => StepState; onAdjusted: () => void;
 }) {
-  const { pr } = ctx.data!;
+  const { pr, state } = ctx.data!;
   const aiName = useAIName();
+  // Refetched when anything the prompt is built from changes: new comments arrive with a
+  // PR refresh (fetched_at), notes come from your decisions.
+  const notes = item.thread_ids.map((t) => state.decisions[t]?.note ?? "").join("\u0000");
   const promptQ = useQuery({
-    queryKey: ["prompt", pr.ref.number, item.id, item.prompt ?? "", item.instruction, item.thread_ids.join(",")],
+    queryKey: ["prompt", pr.ref.number, item.id, item.prompt ?? "", item.instruction, item.thread_ids.join(","),
+      pr.fetched_at, notes, item.patch.length, item.status],
     queryFn: () => api.itemPrompt(pr.ref, item.id),
   });
   // Your edits to the prompt. null: untouched, so the box shows the saved prompt. Kept
@@ -485,15 +489,19 @@ function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }
   const patchFiles = (item.patch.match(/^diff --git/gm) ?? []).length;
   const drafting = item.status === "drafting";
   const hasPatch = item.status === "ready" && !!item.patch.trim();
-  // The saved prompt moved on since the patch was drafted (new comments, an edited note),
-  // when the backend recorded what the patch was drafted from.
-  const outdated = hasPatch && !!promptQ.data && item.drafted_prompt != null && saved !== item.drafted_prompt;
+  // What the patch was asked to do changed since it was drafted: new replies, an edited
+  // comment or note, the instruction. Line numbers moving and reviewr's own prompt wording
+  // don't count; the backend leaves them out.
+  const changes = hasPatch ? promptQ.data?.changes ?? [] : [];
+  const outdated = changes.length > 0;
+  const more = changes.length - 1;
+  const outdatedText = `${changes[0]}${more ? ` and ${more} more ${more === 1 ? "change" : "changes"}` : ""} since this patch · redraft to use it`;
   const sync = drafting
     ? { cls: "busy", icon: <Spinner size={12} label="Agent drafting" />, text: item.checks_running ? "Agent finished · running checks" : "Agent drafting · this page updates by itself" }
     : edited
       ? { cls: "edited", icon: <PencilIcon />, text: hasPatch ? "Edited · patch below is from the old prompt" : "Edited · saved when you draft" }
       : outdated
-        ? { cls: "edited", icon: <AlertCircleIcon size={14} />, text: "Prompt updated since this patch · redraft to use it" }
+        ? { cls: "edited", icon: <AlertCircleIcon size={14} />, text: outdatedText, title: changes.join("\n") }
         : item.status === "ready"
           ? { cls: "ok", icon: <CheckIcon />, text: "Patch below matches this prompt" }
           : item.status === "failed"
@@ -518,7 +526,7 @@ function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }
             disabled={!promptQ.data} rows={Math.min(18, Math.max(8, promptText.split("\n").length + 1))}
             onChange={(e) => setText(e.target.value)} />
           <div className="prompt-bar">
-            <span className={`prompt-sync ${sync.cls}`} role="status">{sync.icon}{sync.text}</span>
+            <span className={`prompt-sync ${sync.cls}`} role="status" title={"title" in sync ? sync.title : undefined}>{sync.icon}{sync.text}</span>
             <span className="row-wrap tight-6">
               {edited && <button className="link small" onClick={() => setText(null)}>Undo edits</button>}
               <button className={`btn sm ${primary ? "primary" : ""}`} onClick={() => draft.mutate()}

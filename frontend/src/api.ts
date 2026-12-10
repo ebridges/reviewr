@@ -86,6 +86,7 @@ export interface WorkItem {
   prompt: string | null;
   /** The prompt the current patch was drafted from; null without a patch, or for older items. */
   drafted_prompt: string | null;
+  drafted_inputs: Record<string, unknown> | null;
   check_report: CheckReport | null;
   checks_running: boolean;
   proposed_fix: ProposedFixData | null;
@@ -446,7 +447,7 @@ export const api = {
   planOrder: (r: PRRef, ids: number[]) => call<ReviewState>(`${base(r)}/plan/order`, send("PUT", { ids })),
   /** Merges work items into the first of them: one commit. */
   planMerge: (r: PRRef, ids: number[], title?: string) => call<ReviewState>(`${base(r)}/plan/merge`, send("POST", { ids, title })),
-  itemPrompt: (r: PRRef, id: number) => call<{ prompt: string; default: string; edited: boolean }>(`${base(r)}/plan/${id}/prompt`),
+  itemPrompt: (r: PRRef, id: number) => call<{ prompt: string; default: string; edited: boolean; changes: string[] }>(`${base(r)}/plan/${id}/prompt`),
   patchItem: (r: PRRef, id: number, patch: { mode?: string; title?: string; instruction?: string; prompt?: string; reset_prompt?: boolean }) =>
     call<ReviewState>(`${base(r)}/plan/${id}`, send("PATCH", patch)),
   itemAlreadyDone: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/already-done`, send("POST")),

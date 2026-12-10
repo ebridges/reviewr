@@ -556,6 +556,7 @@ def test_draft_records_its_prompt_and_clearing_the_patch_clears_it(setup, monkey
     item = wait()
     assert item.status == "ready" and "+a = 3" in item.patch
     assert item.drafted_prompt == "set a to 3" == seen[0]
+    assert item.drafted_inputs is not None and item.drafted_inputs["instruction"] == item.instruction
 
     # Editing the prompt doesn't change what the patch was drafted from.
     st.update_state(pr.ref, lambda s: setattr(s.item(1), "prompt", "set a to 4"))
@@ -587,3 +588,34 @@ def test_old_state_without_drafted_prompt_loads():
 
     s = ReviewState.model_validate_json('{"plan": [{"id": 1, "title": "x", "thread_ids": [], "status": "ready", "patch": "p"}]}')
     assert s.item(1).drafted_prompt is None
+
+
+def test_input_changes_ignores_line_numbers_and_template():
+    """Fix page: a patch is out of date only when what it was asked to do changed."""
+    from reviewr.agent import input_changes
+
+    old = {"threads": {"t1": {"comments": {"c1": ["alice", "Use exception()"]}, "note": ""}},
+           "instruction": "", "prompt": None}
+    same = {"threads": {"t1": {"comments": {"c1": ["alice", "Use exception()"]}, "note": ""}},
+            "instruction": "", "prompt": None}
+    assert input_changes(old, same) == []
+    assert input_changes(None, same) == []  # drafted before reviewr recorded inputs
+
+    reply = {**same, "threads": {"t1": {"comments": {"c1": ["alice", "Use exception()"], "c2": ["bob", "+1"]},
+                                        "note": "keep it small"}}}
+    assert input_changes(old, reply) == ["New reply from bob", "Your note changed"]
+
+    two = {**same, "threads": {"t1": {"comments": {"c1": ["alice", "Use logger.exception()"],
+                                                   "c2": ["bob", "+1"], "c3": ["bob", "and here"]}, "note": ""}}}
+    assert input_changes(old, two) == ["2 new replies from bob", "A comment was edited"]
+
+    assert input_changes(old, {**same, "instruction": "also tests", "prompt": "mine"}) == [
+        "The item's instruction changed", "The prompt was edited"]
+    assert input_changes(old, {**same, "threads": {}}) == ["The comments in this item changed"]
+
+
+def test_old_state_without_drafted_inputs_loads():
+    from reviewr.state import ReviewState
+
+    s = ReviewState.model_validate_json('{"plan": [{"id": 1, "title": "x", "thread_ids": [], "status": "ready", "patch": "p"}]}')
+    assert s.item(1).drafted_inputs is None
