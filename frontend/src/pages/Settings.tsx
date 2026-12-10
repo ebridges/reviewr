@@ -13,6 +13,8 @@ import { Hint, MiniStep, StatusDot, type Health } from "../components/Visual";
 const MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const WORKSPACE = "${WORKSPACE}";
+// RepoConfig.exclude_tests's default in backend/reviewr/config.py, for a repo added here.
+const DEFAULT_EXCLUDE_TESTS = ["*e2e*", "*playwright*", "*cypress*"];
 
 /** argv list <-> one line, with double quotes around arguments that contain spaces. */
 const argvText = (argv: string[]) => argv.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ");
@@ -322,12 +324,15 @@ export function Settings() {
           </Section>
 
           <Section id="repositories" title="Repositories" caption="Clones reviewr has set up"
-            hint={repos.length === 0 ? <>Open a pull request to set up its repository.</> : undefined}>
+            hint={repos.length === 0 ? <>Open a pull request to set up its repository, or add a clone you already have.</> : undefined}>
             {repos.map(([slug, repo]) => (
               <RepoCard key={slug} slug={slug} repo={repo} steps={d.guidance}
                 onChange={(r) => edit((c) => { c.repos[slug] = r; })}
                 onRemove={() => edit((c) => { delete c.repos[slug]; })} />
             ))}
+            <AddRepo existing={draft.repos} onAdd={(slug, path) => edit((c) => {
+              c.repos[slug] = { path, envs: [], path_prepend: [], exclude_tests: [...DEFAULT_EXCLUDE_TESTS], checks: [], toolchain: {}, guidance: {} };
+            })} />
           </Section>
         </div>
 
@@ -483,6 +488,27 @@ function AddEditor({ existing, onAdd }: { existing: Record<string, string[]>; on
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && key && !(key in existing)) { onAdd(key); setName(""); } }} />
       <button className="btn sm" disabled={!key || key in existing} onClick={() => { onAdd(key); setName(""); }}>Add editor</button>
+    </div>
+  );
+}
+
+/** A clone you already have: its owner/repo and the folder it's in. Saved with the
+ *  other changes. */
+function AddRepo({ existing, onAdd }: { existing: Record<string, RepoConfigData>; onAdd: (slug: string, path: string) => void }) {
+  const [slug, setSlug] = useState("");
+  const [path, setPath] = useState("");
+  const key = slug.trim();
+  const folder = path.trim();
+  const ok = /^[^/\s]+\/[^/\s]+$/.test(key) && !(key in existing) && !!folder;
+  const add = () => { if (ok) { onAdd(key, folder); setSlug(""); setPath(""); } };
+  return (
+    <div className="choice add-choice">
+      <PlusIcon className="muted" />
+      <input className="input mono" placeholder="owner/repo" spellCheck={false} value={slug}
+        onChange={(e) => setSlug(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }} />
+      <input className="input mono grow" placeholder="Its clone, e.g. ~/code/repo" spellCheck={false} value={path}
+        onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }} />
+      <button className="btn sm" disabled={!ok} title={key in existing ? `${key} is already set up` : undefined} onClick={add}>Add repository</button>
     </div>
   );
 }
