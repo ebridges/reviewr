@@ -1,9 +1,9 @@
-# `reviewr`
 
-A desktop app for getting through review comments on large GitHub pull requests.
-Claude or Codex reads every thread, suggests what to do with it, groups the fixes
-into commits and drafts them. You make each decision and check each patch. Nothing
-reaches GitHub until you submit.
+![](docs/media/banner.png)
+
+# `reviewr` -- HITL for reviewing pull requests
+
+**A desktop workflow for getting through reviews across many large pull requests.**
 
 ## Why
 
@@ -14,7 +14,7 @@ files. Working through them one at a time means reading each thread, deciding,
 switching to the editor, fixing, testing, committing and replying, a hundred times.
 
 `reviewr` turns that into a few passes over the whole PR. You decide what to do,
-the agent does the typing, and you check its work before anything is committed.
+you decide if the agent does the typing, and you check its work before anything is committed.
 
 ## How it saves time
 
@@ -38,9 +38,23 @@ A PR moves through five steps: Overview, Triage, Plan, Fix and Respond.
    commit it into your checkout. Your uncommitted edits are kept, and if they would
    conflict with the patch you're asked first.
 5. **Respond.** Read the summary comment and every drafted reply. Submit pushes the
-   commits, posts the replies as one review, resolves the fixed and already-done threads, and asks the
-   reviewers who requested changes to review again. A confirmation lists everything
-   it will post.
+   commits, posts the replies as one review, resolves the fixed and already-done
+   threads, and asks the reviewers who requested changes to review again. A
+   confirmation lists everything it will post.
+
+Triage on a demo PR with 40 threads (38 seconds, the AI wait cut):
+
+[![Triage demo](docs/media/triage.gif)](docs/media/triage.mp4)
+
+Plan and Fix on the same PR: 31 threads become 9 work items, and one is checked and
+committed (52 seconds, waits cut):
+
+[![Plan and Fix demo](docs/media/plan-and-fix.gif)](docs/media/plan-and-fix.mp4)
+
+Respond on a second run of the same PR: 37 drafted replies, one answered by hand, then
+11 commits pushed and 30 threads resolved in one submit (24 seconds, waits cut):
+
+[![Respond demo](docs/media/respond.gif)](docs/media/respond.mp4)
 
 Two other workflows use the same steps:
 
