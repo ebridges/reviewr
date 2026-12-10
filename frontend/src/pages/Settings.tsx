@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, type ConfigData, type RepoConfigData, type SecretName, type Settings as SettingsData } from "../api";
+import { api, type AIStatus, type AppConfig, type ConfigData, type RepoConfigData, type SecretName, type Settings as SettingsData } from "../api";
 import { ProviderIcon } from "../components/AIIcons";
 import { BrandIcon, EditorIcon, editorLabel } from "../components/Brand";
 import {
@@ -53,22 +53,44 @@ export function Settings() {
   // Fields are kept in a draft and saved together. Choices (which AI, which editor)
   // apply at once.
   const [draft, setDraft] = useState<ConfigData | null>(null);
-  useEffect(() => { if (d && !draft) setDraft(structuredClone(d.config)); }, [d, draft]);
-  // Choosing applies these outside the draft: follow them, so they don't count as
-  // unsaved changes and saving doesn't switch them back.
-  const savedEditor = d?.config.default_editor;
-  const savedProvider = d?.config.ai.provider;
+  // The config the draft was copied from, to tell the user's edits from changes made
+  // elsewhere (the header switches, the workspace drawer adding a repo).
+  const [base, setBase] = useState<ConfigData | null>(null);
+  const config = d?.config;
+  // Follow the saved config while there are no unsaved edits.
   useEffect(() => {
-    setDraft((c) => c && savedEditor && savedProvider ? { ...c, default_editor: savedEditor, ai: { ...c.ai, provider: savedProvider } } : c);
-  }, [savedEditor, savedProvider]);
-  const dirty = useMemo(() => !!d && !!draft && JSON.stringify(d.config) !== JSON.stringify(draft), [d, draft]);
+    if (config && config !== base && (!draft || !base || JSON.stringify(draft) === JSON.stringify(base))) {
+      setDraft(structuredClone(config)); setBase(config);
+    }
+  }, [config, base, draft]);
+  const dirty = useMemo(() => !!base && !!draft && JSON.stringify(base) !== JSON.stringify(draft), [base, draft]);
   const edit = (change: (c: ConfigData) => void) => setDraft((c) => { if (!c) return c; const n = structuredClone(c); change(n); return n; });
 
-  const onSaved = (r: SettingsData) => {
-    qc.setQueryData(["settings"], r); setDraft(structuredClone(r.config));
+  // Save only what the user changed, on top of the latest config, so changes made
+  // elsewhere while the page was open aren't undone. Which AI and which editor have
+  // their own endpoints, so take them from those, not from the draft.
+  const toSave = (): ConfigData => {
+    const latest = qc.getQueryData<SettingsData>(["settings"])?.config ?? base!;
+    const out: ConfigData = { ...latest, repos: { ...latest.repos } };
+    for (const k of Object.keys(draft!) as (keyof ConfigData)[]) {
+      if (k !== "repos" && JSON.stringify(draft![k]) !== JSON.stringify(base![k])) (out as unknown as Record<string, unknown>)[k] = draft![k];
+    }
+    for (const name of new Set([...Object.keys(base!.repos), ...Object.keys(draft!.repos)])) {
+      if (JSON.stringify(draft!.repos[name]) === JSON.stringify(base!.repos[name])) continue;
+      if (draft!.repos[name]) out.repos[name] = draft!.repos[name]; else delete out.repos[name];
+    }
+    const provider = qc.getQueryData<AIStatus>(["ai"])?.provider ?? latest.ai.provider;
+    const editor = qc.getQueryData<AppConfig>(["config"])?.default_editor ?? latest.default_editor;
+    return { ...out, default_editor: editor, ai: { ...out.ai, provider } };
+  };
+
+  // Saving or removing a secret refreshes the status but leaves unsaved edits alone.
+  const onSecretSaved = (r: SettingsData) => {
+    qc.setQueryData(["settings"], r);
     qc.invalidateQueries({ queryKey: ["ai"] }); qc.invalidateQueries({ queryKey: ["config"] });
   };
-  const save = useMutation({ mutationFn: () => api.saveConfig(draft!), onSuccess: onSaved });
+  const onSaved = (r: SettingsData) => { onSecretSaved(r); setDraft(structuredClone(r.config)); setBase(r.config); };
+  const save = useMutation({ mutationFn: () => api.saveConfig(toSave()), onSuccess: onSaved });
   const chooseAI = useMutation({ mutationFn: api.setAI, onSuccess: (r) => { qc.setQueryData(["ai"], r); qc.invalidateQueries({ queryKey: ["settings"] }); } });
   const chooseEditor = useMutation({
     mutationFn: api.setEditor,
@@ -135,7 +157,7 @@ export function Settings() {
                   <AntSignIn claude={d.claude} switching={d.config.ai.claude_auth !== "ant"}
                     onLogin={() => login.mutate()} pending={login.isPending} error={login.error as Error | null} />
                 ) : (
-                  <SecretField name="anthropic_api_key" label="API key" saved={d.secrets.anthropic_api_key} placeholder="sk-ant-…" onSaved={onSaved} />
+                  <SecretField name="anthropic_api_key" label="API key" saved={d.secrets.anthropic_api_key} placeholder="sk-ant-…" onSaved={onSecretSaved} />
                 )}
                 <div className="row-wrap fields-row">
                   <label className="field grow">
@@ -251,7 +273,7 @@ export function Settings() {
                     </div>
                     <SecretField name="jira_api_token" label="API token" saved={d.secrets.jira_api_token}
                       help={<a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noreferrer" className="with-icon">Create a token <ExternalIcon size={12} /></a>}
-                      onSaved={onSaved} />
+                      onSaved={onSecretSaved} />
                   </>
                 )}
               </ChoiceCard>
@@ -329,7 +351,7 @@ export function Settings() {
       {(dirty || save.error) && (
         <div className="save-bar">
           {save.error ? <span className="error small grow">{(save.error as Error).message}</span> : <span className="small grow">You have unsaved changes.</span>}
-          <button className="btn" onClick={() => setDraft(structuredClone(d.config))} disabled={save.isPending}>Discard</button>
+          <button className="btn" onClick={() => { setDraft(structuredClone(d.config)); setBase(d.config); }} disabled={save.isPending}>Discard</button>
           <button className="btn primary" onClick={() => save.mutate()} disabled={save.isPending}>{save.isPending ? "Saving…" : "Save changes"}</button>
         </div>
       )}
