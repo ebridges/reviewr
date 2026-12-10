@@ -247,6 +247,34 @@ def test_storage_check_survives_a_missing_clone(tmp_path: Path):
     assert len(p.skipped) == 1 and p.skipped[0].startswith("o/r#1: ")
 
 
+def test_storage_check_keeps_unreadable_prs_installs_with_an_honest_reason(tmp_path: Path):
+    from datetime import UTC, datetime
+
+    from reviewr import cleanup
+    from reviewr.config import EnvConfig
+    from reviewr.models import PRRef, PullRequest
+    from reviewr.store import Store
+
+    js = EnvConfig(name="js", files=["package-lock.json"], install=[], provides={})
+    cfg = Config(data_dir=tmp_path / "data", repos={"o/r": RepoConfig(path=tmp_path / "gone", envs=[js])})
+    for name in ("js-abc123", "js-extra-def456"):
+        d = tmp_path / "data" / "envs" / "o__r" / name
+        d.mkdir(parents=True)
+        (d / ".reviewr-ready").write_text("")
+    st = Store(tmp_path / "s.sqlite3")
+    st.put_pr(PullRequest(ref=PRRef(owner="o", repo="r", number=1), node_id="n", title="t", url="u", author="a",
+                          base_ref="main", head_ref="b", base_oid="0" * 40, head_oid="1" * 40, threads=[], reviews=[],
+                          issue_comments=[], fetched_at=datetime.now(UTC)))
+
+    class GH:
+        def query(self, name, **kw):
+            return {"repository": {"pullRequest": {"state": "OPEN"}}}
+
+    p = cleanup.plan(cfg, st, GH())
+    assert [(e.label, e.reason) for e in p.envs_keep] == [("o/r · js · abc123", "kept: couldn't read o/r#1's lockfiles")]
+    assert [e.label for e in p.envs_remove] == ["o/r · js-extra · def456"]
+
+
 def test_storage_check_ignores_finder_files(tmp_path: Path):
     from reviewr import cleanup
     from reviewr.store import Store

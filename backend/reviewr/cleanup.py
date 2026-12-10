@@ -153,8 +153,8 @@ def _finish(cfg: Config, keep_dirs: dict[str, str], open_prs: list[str], unknown
         used = f"last used {days:.0f} day{'s' if round(days) != 1 else ''} ago"
         if inst.status != "ready":
             env_remove.append(EnvItem(path=inst.path, label=label, size_mb=inst.size_mb, reason=f"{inst.status} install"))
-        elif (needed_by := _needed_by(inst.path, keep_dirs)):
-            env_keep.append(EnvItem(path=inst.path, label=label, size_mb=inst.size_mb, reason=f"needed by {needed_by}"))
+        elif (kept := _kept_reason(inst.path, keep_dirs)):
+            env_keep.append(EnvItem(path=inst.path, label=label, size_mb=inst.size_mb, reason=kept))
         else:
             env_remove.append(EnvItem(path=inst.path, label=label, size_mb=inst.size_mb, reason=f"no open PR needs it; {used}"))
 
@@ -164,12 +164,16 @@ def _finish(cfg: Config, keep_dirs: dict[str, str], open_prs: list[str], unknown
     )
 
 
-def _needed_by(path: str, keep_dirs: dict[str, str]) -> str | None:
-    """The PR that needs this install: an exact match, or a "<prefix>*" entry for a PR
-    whose lockfiles couldn't be read."""
+def _kept_reason(path: str, keep_dirs: dict[str, str]) -> str | None:
+    """Why this install is kept: an exact match for a PR that needs it, or a
+    "<env dir>-*" entry for a PR whose lockfiles couldn't be read. The wildcard only
+    matches the key after the env name's dash, so "js-*" doesn't match "js-extra-<key>"."""
     if path in keep_dirs:
-        return keep_dirs[path]
-    return next((pr for k, pr in keep_dirs.items() if k.endswith("*") and path.startswith(k[:-1])), None)
+        return f"needed by {keep_dirs[path]}"
+    for k, pr in keep_dirs.items():
+        if k.endswith("*") and path.startswith(k[:-1]) and "-" not in path[len(k) - 1:]:
+            return f"kept: couldn't read {pr}'s lockfiles"
+    return None
 
 
 def run(cfg: Config, p: CleanupPlan) -> list[str]:
