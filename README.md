@@ -51,6 +51,11 @@ committed (52 seconds, waits cut):
 
 [![Plan and Fix demo](docs/media/plan-and-fix.gif)](docs/media/plan-and-fix.mp4)
 
+Respond on a second run of the same PR: 37 drafted replies, one answered by hand, then
+11 commits pushed and 30 threads resolved in one submit (24 seconds, waits cut):
+
+[![Respond demo](docs/media/respond.gif)](docs/media/respond.mp4)
+
 Two other workflows use the same steps:
 
 - **Update from main** merges the base branch in a separate worktree. Simple conflicts
