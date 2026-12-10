@@ -311,3 +311,31 @@ def test_unexpected_errors_name_their_cause(monkeypatch):
     r = TestClient(api.app, raise_server_exceptions=False).get("/api/cleanup")
     assert r.status_code == 500
     assert r.json()["detail"] == "NotADirectoryError: [Errno 20] Not a directory: '.DS_Store'"
+
+
+def test_pr_refetched_after_a_submit_since_it_was_fetched(monkeypatch, tmp_path):
+    """Overview: a PR cached before a review was posted is fetched again on the next load."""
+    from datetime import UTC, datetime, timedelta
+
+    from reviewr import api
+    from reviewr.models import PRRef
+    from reviewr.store import Store
+
+    st = Store(tmp_path / "db.sqlite")
+    monkeypatch.setattr(api, "store", lambda: st)
+    ref = PRRef(owner="o", repo="r", number=1)
+
+    class PR:
+        def __init__(self, fetched_at):
+            self.fetched_at, self.ref = fetched_at, ref
+
+    old = PR(datetime.now(UTC) - timedelta(seconds=5))
+    monkeypatch.setattr(st, "get_pr", lambda r: old)
+    fetched = []
+    monkeypatch.setattr(api, "fetch_pull_request", lambda gh, r: fetched.append(r) or PR(datetime.now(UTC)))
+    monkeypatch.setattr(api, "github", lambda: None)
+    monkeypatch.setattr(st, "put_pr", lambda pr: None)
+
+    assert api._load_pr(ref) is old and not fetched  # nothing submitted: the cache is used
+    st.update_state(ref, lambda s: setattr(s, "submitted_at", datetime.now(UTC)))
+    assert api._load_pr(ref) is not old and fetched == [ref]

@@ -92,12 +92,18 @@ def _ref(owner: str, repo: str, number: int) -> PRRef:
 
 def _load_pr(ref: PRRef, refresh: bool = False) -> PullRequest:
     cached = store().get_pr(ref)
+    # A review posted since this copy was fetched resolved threads and moved the branch:
+    # fetch again whatever the interval, or every page shows the PR as it was before.
+    submitted = store().get_state(ref).submitted_at if cached else None
+    behind = bool(cached and submitted and submitted > cached.fetched_at)
     fresh = cached and datetime.now(UTC) - cached.fetched_at < MIN_REFRESH_INTERVAL
-    if cached and (not refresh or fresh):
+    if cached and not behind and (not refresh or fresh):
         return cached
     try:
         pr = fetch_pull_request(github(), ref)
     except GitHubError as e:
+        if behind and not refresh:
+            return cached  # offline: the old copy beats an error page
         raise HTTPException(502, str(e)) from e
     store().put_pr(pr)
     return pr
