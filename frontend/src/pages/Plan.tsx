@@ -83,6 +83,7 @@ function WorkPlan({ ctx, fixes }: { ctx: PRContext; fixes: number }) {
   const [dragId, setDragId] = useState<number | null>(null);
   const [dropId, setDropId] = useState<number | null>(null);
   const [error, setError] = useState<string>();
+  const [modeBusy, setModeBusy] = useState(false);
   const orderSeq = useRef(0);
 
   const group = useMutation({
@@ -102,12 +103,24 @@ function WorkPlan({ ctx, fixes }: { ctx: PRContext; fixes: number }) {
     setError(undefined);
     try { ctx.setState(await fn()); } catch (e) { setError((e as Error).message); }
   };
-  const setMode = (ids: number[], mode: "agent" | "me") =>
-    run(async () => {
-      let st = state;
-      for (const id of ids) st = await api.patchItem(pr.ref, id, { mode });
-      return st;
-    });
+  // One PATCH per item: show each change as it lands, so a failure part-way through
+  // leaves the page matching the server; resolves true only if every item changed.
+  const setMode = async (ids: number[], mode: "agent" | "me") => {
+    setError(undefined);
+    setModeBusy(true);
+    try {
+      for (const id of ids) ctx.setState(await api.patchItem(pr.ref, id, { mode }));
+      return true;
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    } finally {
+      setModeBusy(false);
+    }
+  };
+  const setSelectedMode = async (mode: "agent" | "me") => {
+    if (await setMode(selMovable, mode)) setSelected(new Set());
+  };
   const mergeSelected = () => {
     const ids = items.filter((w) => selected.has(w.id)).map((w) => w.id);
     if (!confirm(`Merge ${ids.length} work items into one? They become one commit, titled “${items.find((w) => w.id === ids[0])?.title}”.`)) return;
@@ -199,10 +212,10 @@ function WorkPlan({ ctx, fixes }: { ctx: PRContext; fixes: number }) {
             </label>
             {sel.length > 0 && (
               <div className="row-wrap tight-6">
-                <button className="btn sm" disabled={!selMovable.length} onClick={() => { setMode(selMovable, "agent"); setSelected(new Set()); }}>
+                <button className="btn sm" disabled={!selMovable.length || modeBusy} onClick={() => setSelectedMode("agent")}>
                   <SparkleIcon className="accent-icon" />Agent drafts
                 </button>
-                <button className="btn sm" disabled={!selMovable.length} onClick={() => { setMode(selMovable, "me"); setSelected(new Set()); }}>
+                <button className="btn sm" disabled={!selMovable.length || modeBusy} onClick={() => setSelectedMode("me")}>
                   <PersonIcon size={14} />I'll do these
                 </button>
                 <button className="btn sm" onClick={mergeSelected} disabled={!canMerge}
@@ -235,7 +248,7 @@ function WorkPlan({ ctx, fixes }: { ctx: PRContext; fixes: number }) {
                 if (next.has(w.id)) next.delete(w.id); else next.add(w.id);
                 setExpanded(next);
               }}
-              merged={merged.has(w.id)} onMode={(m) => setMode([w.id], m)}
+              merged={merged.has(w.id)} onMode={(m) => setMode([w.id], m)} modeBusy={modeBusy}
               onMove={(to) => move(w.id, to)} dragging={dragId === w.id} dropTarget={dropId === w.id && dragId !== w.id}
               drag={{
                 onStart: () => setDragId(w.id),
@@ -258,9 +271,9 @@ function WorkPlan({ ctx, fixes }: { ctx: PRContext; fixes: number }) {
   );
 }
 
-function WorkItemRow({ ctx, item: w, index, prefix, selected, onSelect, expanded, onExpand, merged, onMode, onMove, dragging, dropTarget, drag }: {
+function WorkItemRow({ ctx, item: w, index, prefix, selected, onSelect, expanded, onExpand, merged, onMode, modeBusy, onMove, dragging, dropTarget, drag }: {
   ctx: PRContext; item: WorkItem; index: number; prefix: string; selected: boolean; onSelect: (on: boolean) => void;
-  expanded: boolean; onExpand: () => void; merged: boolean; onMode: (m: "agent" | "me") => void; onMove: (to: number) => void;
+  expanded: boolean; onExpand: () => void; merged: boolean; onMode: (m: "agent" | "me") => void; modeBusy: boolean; onMove: (to: number) => void;
   dragging: boolean; dropTarget: boolean;
   drag: { onStart: () => void; onEnd: () => void; onOver: () => void; onDrop: () => void };
 }) {
@@ -301,10 +314,10 @@ function WorkItemRow({ ctx, item: w, index, prefix, selected, onSelect, expanded
           </div>
         </div>
         <div className="seg who" role="group" aria-label={`Who does ${w.title}`}>
-          <button type="button" className={w.mode === "agent" ? "on" : ""} aria-pressed={w.mode === "agent"} disabled={locked} onClick={() => onMode("agent")}>
+          <button type="button" className={w.mode === "agent" ? "on" : ""} aria-pressed={w.mode === "agent"} disabled={locked || modeBusy} onClick={() => onMode("agent")}>
             <SparkleIcon size={13} />Agent
           </button>
-          <button type="button" className={w.mode === "me" ? "on" : ""} aria-pressed={w.mode === "me"} disabled={locked} onClick={() => onMode("me")}>
+          <button type="button" className={w.mode === "me" ? "on" : ""} aria-pressed={w.mode === "me"} disabled={locked || modeBusy} onClick={() => onMode("me")}>
             <PersonIcon />Me
           </button>
         </div>
