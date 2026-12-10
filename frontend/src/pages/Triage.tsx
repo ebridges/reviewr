@@ -86,6 +86,14 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
   // with the open thread is always open, like a folded category keeps its open thread.
   const [openFiles, setOpenFiles] = useState<Set<string>>(new Set());
   const toggleFile = (k: string) => setOpenFiles((f) => { const n = new Set(f); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  // Decisions picked but not yet applied with Enter, per thread, so moving to another
+  // thread (or the list) and back doesn't lose them.
+  const [choices, setChoices] = useState<Map<string, Decision>>(new Map());
+  const setChoiceFor = (id: string, c: Decision | null) => setChoices((m) => {
+    const n = new Map(m);
+    if (c) n.set(id, c); else n.delete(id);
+    return n;
+  });
 
   const allDecided = open.length > 0 && open.every((t) => state.decisions[t.id]);
   const fixCount = open.filter((t) => state.decisions[t.id]?.decision === "fix").length;
@@ -154,6 +162,7 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
           const row = (t: Thread, nested = false) => {
             const d = state.decisions[t.id];
             const sel = t.id === selected?.id && view === "card";
+            const unsaved = choices.get(t.id);
             return (
               <button key={t.id} className={`qrow${sel ? " sel" : ""}${nested ? " nested" : ""}`}
                 aria-current={sel ? "true" : undefined}
@@ -162,6 +171,11 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
                 {d ? <DecisionKey decision={d.decision} look="chosen" className="qkey" /> : <span className="qkey" aria-hidden="true" />}
                 <span className="grow min0 qtitle">{threadTitle(t, state)}</span>
                 {d && <span className="sr-only">Decided: {decisionLabel(d.decision)}</span>}
+                {unsaved && unsaved !== d?.decision && (
+                  <span className="qunsaved" title={`${decisionLabel(unsaved)} picked, not saved (Enter to apply)`}>
+                    unsaved<span className="sr-only">: {decisionLabel(unsaved)}</span>
+                  </span>
+                )}
               </button>
             );
           };
@@ -211,6 +225,7 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
         )}
         {view === "card" && selected && (
           <ThreadCard key={selected.id} ctx={ctx} thread={selected} prefix={prefix} side={right} stepDone={allDecided}
+            choice={choices.get(selected.id) ?? null} setChoice={(c) => setChoiceFor(selected.id, c)}
             position={{ n: ordered.findIndex((t) => t.id === selected.id) + 1, of: ordered.length }}
             onDone={() => {
               const n = nextUndecided(selected.id);
@@ -230,8 +245,9 @@ export function Triage({ ctx, arg }: { ctx: PRContext; arg?: string }) {
 }
 
 
-function ThreadCard({ ctx, thread, prefix, side, stepDone, position, onDone, onNav }: {
-  ctx: PRContext; thread: Thread; prefix: string; side: Pane; stepDone: boolean; position: { n: number; of: number };
+function ThreadCard({ ctx, thread, prefix, side, stepDone, choice, setChoice, position, onDone, onNav }: {
+  ctx: PRContext; thread: Thread; prefix: string; side: Pane; stepDone: boolean;
+  choice: Decision | null; setChoice: (c: Decision | null) => void; position: { n: number; of: number };
   onDone: () => void; onNav: (dir: number) => void;
 }) {
   const { pr, state } = ctx.data!;
@@ -242,7 +258,6 @@ function ThreadCard({ ctx, thread, prefix, side, stepDone, position, onDone, onN
   const [note, setNote] = useState(d?.note ?? "");
   // The reply composer can save the note too; follow it so saving here doesn't send an old one.
   useEffect(() => setNote(d?.note ?? ""), [d?.note]);
-  const [choice, setChoice] = useState<Decision | null>(null);
   const [status, setStatus] = useState<string>();
   const undecidedSimilar = (s?.similar ?? []).filter((id) => pr.threads.some((t) => t.id === id && !t.is_resolved));
   const [similarChecked, setSimilarChecked] = useState<Set<string>>(new Set(undecidedSimilar.filter((id) => !state.decisions[id])));

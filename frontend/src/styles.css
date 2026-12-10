@@ -638,6 +638,7 @@ button.queue-group:hover { color: var(--fg); }
 /* Title only, two lines at most; the path is in the tooltip and on the card. */
 .qrow .qtitle { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.4; }
 .qrow .qkey { flex: none; }
+.qrow .qunsaved { flex: none; align-self: center; font-size: 10.5px; font-weight: 600; color: var(--warn); }
 
 /* Triage: one thread */
 .thread-main { display: flex; flex-direction: column; gap: 0; padding: 24px 28px 28px; border-radius: 12px; }
