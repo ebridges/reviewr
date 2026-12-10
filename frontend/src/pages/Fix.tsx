@@ -450,7 +450,7 @@ function MakeChange({ ctx, item, threads, editor, diff, diffError, changed, onOp
   );
 }
 
-/** Steps 2 and 3 for agent items: the brief it works from, then its patch. */
+/** Steps 2 and 3 for agent items: the prompt it works from, then its patch. */
 function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }: {
   ctx: PRContext; item: WorkItem; threads: Thread[]; used: boolean; setUsed: (v: boolean) => void;
   stepState: (label: string) => StepState; onAdjusted: () => void;
@@ -461,11 +461,11 @@ function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }
     queryKey: ["prompt", pr.ref.number, item.id, item.prompt ?? "", item.instruction, item.thread_ids.join(",")],
     queryFn: () => api.itemPrompt(pr.ref, item.id),
   });
-  // Your edits to the brief. null: untouched, so the box shows the saved prompt. Kept
+  // Your edits to the prompt. null: untouched, so the box shows the saved prompt. Kept
   // while the item polls and refreshes.
   const [text, setText] = useState<string | null>(null);
   const saved = promptQ.data?.prompt ?? "";
-  const brief = text ?? saved;
+  const promptText = text ?? saved;
   // You typed changes that aren't saved yet.
   const unsaved = text !== null && text !== saved;
   const edited = !!promptQ.data && unsaved;
@@ -473,8 +473,8 @@ function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }
     mutationFn: async () => {
       const d = promptQ.data;
       if (d && unsaved) {
-        if (brief.trim() === d.default.trim()) await api.patchItem(pr.ref, item.id, { reset_prompt: true });
-        else await api.patchItem(pr.ref, item.id, { prompt: brief });
+        if (promptText.trim() === d.default.trim()) await api.patchItem(pr.ref, item.id, { reset_prompt: true });
+        else await api.patchItem(pr.ref, item.id, { prompt: promptText });
       }
       return api.draft(pr.ref, item.id);
     },
@@ -485,17 +485,17 @@ function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }
   const patchFiles = (item.patch.match(/^diff --git/gm) ?? []).length;
   const drafting = item.status === "drafting";
   const hasPatch = item.status === "ready" && !!item.patch.trim();
-  // The saved brief moved on since the patch was drafted (new comments, an edited note),
+  // The saved prompt moved on since the patch was drafted (new comments, an edited note),
   // when the backend recorded what the patch was drafted from.
   const outdated = hasPatch && !!promptQ.data && item.drafted_prompt != null && saved !== item.drafted_prompt;
   const sync = drafting
     ? { cls: "busy", icon: <Spinner size={12} label="Agent drafting" />, text: item.checks_running ? "Agent finished · running checks" : "Agent drafting · this page updates by itself" }
     : edited
-      ? { cls: "edited", icon: <PencilIcon />, text: hasPatch ? "Edited · patch below is from the old brief" : "Edited · saved when you draft" }
+      ? { cls: "edited", icon: <PencilIcon />, text: hasPatch ? "Edited · patch below is from the old prompt" : "Edited · saved when you draft" }
       : outdated
-        ? { cls: "edited", icon: <AlertCircleIcon size={14} />, text: "Brief updated since this patch · redraft to use it" }
+        ? { cls: "edited", icon: <AlertCircleIcon size={14} />, text: "Prompt updated since this patch · redraft to use it" }
         : item.status === "ready"
-          ? { cls: "ok", icon: <CheckIcon />, text: "Patch below matches this brief" }
+          ? { cls: "ok", icon: <CheckIcon />, text: "Patch below matches this prompt" }
           : item.status === "failed"
             ? { cls: "bad", icon: <AlertCircleIcon size={14} />, text: `Draft failed: ${item.error ?? "unknown error"}` }
             : { cls: "", icon: <CircleIcon />, text: "Not drafted yet" };
@@ -504,24 +504,25 @@ function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }
   return (
     <>
       <FixSection n={2} title="Draft with the agent" state={stepState("Draft with the agent")} highlight={stepState("Draft with the agent") === "now"}>
-        <div className={`brief ${edited ? "edited" : ""}`}>
-          <div className="brief-chips" title="What the agent gets along with the brief">
+        <div className={`prompt-box ${edited ? "edited" : ""}`}>
+          <div className="prompt-chips" title="What the agent gets along with the prompt">
+            <span className="prompt-label">Agent prompt</span>
             <PaperclipIcon className="muted-icon" />
             <span className="sr-only">Attached:</span>
             {threads.map((t) => (
-              <span key={t.id} className="brief-chip"><CommentIcon size={13} />{t.comments[0]?.author} · :{threadLine(t) ?? "?"}</span>
+              <span key={t.id} className="prompt-chip"><CommentIcon size={13} />{t.comments[0]?.author} · :{threadLine(t) ?? "?"}</span>
             ))}
-            {files.map((f) => <span key={f} className="brief-chip"><FileIcon />{f}</span>)}
+            {files.map((f) => <span key={f} className="prompt-chip"><FileIcon />{f}</span>)}
           </div>
-          <textarea className="brief-text" aria-label="Agent's brief" value={promptQ.data ? brief : "Loading the brief…"}
-            disabled={!promptQ.data} rows={Math.min(18, Math.max(8, brief.split("\n").length + 1))}
+          <textarea className="prompt-text" aria-label="Agent prompt" value={promptQ.data ? promptText : "Loading the prompt…"}
+            disabled={!promptQ.data} rows={Math.min(18, Math.max(8, promptText.split("\n").length + 1))}
             onChange={(e) => setText(e.target.value)} />
-          <div className="brief-bar">
-            <span className={`brief-sync ${sync.cls}`} role="status">{sync.icon}{sync.text}</span>
+          <div className="prompt-bar">
+            <span className={`prompt-sync ${sync.cls}`} role="status">{sync.icon}{sync.text}</span>
             <span className="row-wrap tight-6">
               {edited && <button className="link small" onClick={() => setText(null)}>Undo edits</button>}
               <button className={`btn sm ${primary ? "primary" : ""}`} onClick={() => draft.mutate()}
-                disabled={drafting || draft.isPending || !promptQ.data || !brief.trim()}>
+                disabled={drafting || draft.isPending || !promptQ.data || !promptText.trim()}>
                 <SparkleIcon />{draft.isPending ? "Starting…" : item.status === "pending" ? "Draft with agent" : "Redraft"}
               </button>
             </span>
@@ -579,7 +580,7 @@ function CheckIt({ ctx, item, n, state, hasChanges, onChecked, onRedrafted }: {
     mutationFn: ({ failure, label }: { failure: string; label: string }) => api.ownFix(pr.ref, item.id, failure, label),
     onSuccess: ctx.setState,
   });
-  // Agent items: add the failures to the brief and redraft.
+  // Agent items: add the failures to the prompt and redraft.
   const redraftFix = useMutation({
     mutationFn: async (failure: string) => {
       const p = await api.itemPrompt(pr.ref, item.id);

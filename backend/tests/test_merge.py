@@ -525,7 +525,7 @@ def test_adjust_takes_the_agents_patch_into_your_checkout(setup, tmp_path):
 
 
 def test_draft_records_its_prompt_and_clearing_the_patch_clears_it(setup, monkeypatch, tmp_path):
-    """Fix page: "Patch below matches this brief" compares with the prompt the patch came from."""
+    """Fix page: "Patch below matches this prompt" compares with the prompt the patch came from."""
     from reviewr import fixwork
     from reviewr.state import WorkItem
     from reviewr.store import Store
@@ -557,7 +557,7 @@ def test_draft_records_its_prompt_and_clearing_the_patch_clears_it(setup, monkey
     assert item.status == "ready" and "+a = 3" in item.patch
     assert item.drafted_prompt == "set a to 3" == seen[0]
 
-    # Editing the brief doesn't change what the patch was drafted from.
+    # Editing the prompt doesn't change what the patch was drafted from.
     st.update_state(pr.ref, lambda s: setattr(s.item(1), "prompt", "set a to 4"))
     assert st.get_state(pr.ref).item(1).drafted_prompt == "set a to 3"
 

@@ -243,7 +243,7 @@ def _draft_job(store: Store, cfg: Config, pr: PullRequest, item_id: int, work: P
             it = s.item(item_id)
             it.patch, it.checks, it.agent_log, it.checks_running = patch, thread_checks, agent_log, True
             it.agent_summary, it.agent_notes = agent_summary, agent_notes
-            it.drafted_prompt = prompt  # what "Patch below matches this brief" compares with
+            it.drafted_prompt = prompt  # what "Patch below matches this prompt" compares with
 
         store.update_state(pr.ref, drafted)
         try:

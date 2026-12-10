@@ -860,14 +860,15 @@ a.wi-thread:hover { text-decoration: none; border-color: var(--accent-soft-borde
 .tick-line.warn svg { color: var(--dot-busy); }
 .saved-changes summary { cursor: pointer; }
 .saved-changes .code { margin-top: 8px; }
-.brief { border: 1.5px solid var(--border-strong); border-radius: 10px; overflow: hidden; }
-.brief-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
-.brief-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; background: var(--surface); border: 1px solid var(--border-strong); font-size: 12.5px; }
-.brief-chip svg { color: var(--fg-muted); }
-.brief-text { margin: 0; padding: 12px 14px; font-family: var(--mono); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow-y: auto; }
-.brief-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 12px; background: var(--surface-2); border-top: 1px solid var(--border); }
-.brief-sync { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--fg-muted); }
-.brief-sync.ok { color: var(--ok); } .brief-sync.busy { color: var(--accent); } .brief-sync.bad { color: var(--bad); }
+.prompt-box { border: 1.5px solid var(--border-strong); border-radius: 10px; overflow: hidden; }
+.prompt-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.prompt-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; background: var(--surface); border: 1px solid var(--border-strong); font-size: 12.5px; }
+.prompt-chip svg { color: var(--fg-muted); }
+.prompt-label { font-size: 12px; font-weight: 600; color: var(--fg-muted); margin-right: 4px; }
+.prompt-text { margin: 0; padding: 12px 14px; font-family: var(--mono); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow-y: auto; }
+.prompt-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 12px; background: var(--surface-2); border-top: 1px solid var(--border); }
+.prompt-sync { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--fg-muted); }
+.prompt-sync.ok { color: var(--ok); } .prompt-sync.busy { color: var(--accent); } .prompt-sync.bad { color: var(--bad); }
 .check-rows { display: flex; flex-direction: column; margin: -16px -20px -20px; }
 .check-row2 { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; align-items: center; column-gap: 14px; padding: 14px 20px; border-bottom: 1px solid var(--border); }
 .check-row2:last-child { border-bottom: 0; }
@@ -887,10 +888,10 @@ a.wi-thread:hover { text-decoration: none; border-color: var(--accent-soft-borde
 .commit-files legend { padding: 0 4px; }
 .file-check { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }
 .btn.go.pressed { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.7), 0 0 0 2px #1f883d; }
-.brief.edited { border-color: var(--accent); }
-textarea.brief-text { display: block; width: 100%; border: 0; resize: vertical; color: var(--fg); background: var(--surface); font: inherit; font-family: var(--mono); font-size: 13px; line-height: 1.6; }
-textarea.brief-text:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
-.brief-sync.edited { color: var(--accent); }
+.prompt-box.edited { border-color: var(--accent); }
+textarea.prompt-text { display: block; width: 100%; border: 0; resize: vertical; color: var(--fg); background: var(--surface); font: inherit; font-family: var(--mono); font-size: 13px; line-height: 1.6; }
+textarea.prompt-text:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.prompt-sync.edited { color: var(--accent); }
 .btn.todo:disabled { opacity: 1; color: var(--fg-muted); cursor: not-allowed; border-color: var(--border-strong); }
 .todo-tag { height: 18px; padding: 0 6px; border-radius: 9px; background: var(--hint-bg); border: 1px dashed var(--hint-border); color: var(--hint-fg); font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; }
 .btn.todo { position: relative; }
