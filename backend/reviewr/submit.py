@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from reviewr import git
 from reviewr.github.client import GitHubClient
 from reviewr.models import PullRequest
-from reviewr.state import DECISION_LABEL, NO_REPLY, ReviewState
+from reviewr.state import DECISION_LABEL, NO_REPLY, ReviewState, SubmittedCommit, SubmittedReview
 from reviewr.store import Store
 
 
@@ -71,6 +71,8 @@ def build_submission(pr: PullRequest, state: ReviewState, work: Path | None, pus
             continue
         if d.decision in NO_REPLY:
             continue  # nothing to post
+        if _posted(state, d):
+            continue  # already on GitHub, unchanged
         if not d.reply.strip():
             missing.append(tid)
             continue
@@ -85,6 +87,13 @@ def build_submission(pr: PullRequest, state: ReviewState, work: Path | None, pus
     )
 
 
+def _posted(state: ReviewState, d) -> bool:
+    if d.posted_reply is not None:
+        return d.reply == d.posted_reply
+    # Submitted before reviewr recorded posted replies: anything decided before then went out.
+    return not state.submissions and state.submitted_at is not None and d.decided_at <= state.submitted_at
+
+
 def execute(gh: GitHubClient, store: Store, pr: PullRequest, sub: Submission, work: Path | None) -> list[str]:
     done: list[str] = []
     if sub.commits_to_push and work:
@@ -96,6 +105,7 @@ def execute(gh: GitHubClient, store: Store, pr: PullRequest, sub: Submission, wo
     for r in sub.replies:
         gh.mutate("reply_to_thread", reviewId=review_id, threadId=r.thread_id, body=r.body)
     url = gh.mutate("submit_review", reviewId=review_id)["submitPullRequestReview"]["pullRequestReview"]["url"]
+    _mark_posted(store, pr, sub)
     done.append(f"Posted {len(sub.replies)} replies in one review: {url}")
 
     resolved = 0
@@ -110,5 +120,32 @@ def execute(gh: GitHubClient, store: Store, pr: PullRequest, sub: Submission, wo
         gh.mutate("request_reviews", prId=pr.node_id, userIds=ids)
         done.append(f"Re-requested review from {', '.join(sub.rerequest)}")
 
-    store.update_state(pr.ref, lambda s: setattr(s, "submitted_at", datetime.now(UTC)))
+    def record(s: ReviewState) -> None:
+        now = datetime.now(UTC)
+        earlier = {c.sha for r in s.submissions for c in r.commits}
+        by: dict[str, int] = {}
+        for r in sub.replies:
+            by[r.decision] = by.get(r.decision, 0) + 1
+        s.submissions.append(SubmittedReview(
+            submitted_at=now, review_url=url, branch=sub.branch, pushed=sub.commits_to_push,
+            replies=len(sub.replies), resolved=resolved, by_decision=by,
+            rerequested=[x.login for x in pr.reviewers if x.user_id in ids] if ids else [],
+            commits=[SubmittedCommit(sha=w.commit_sha, title=w.title, threads=len(w.thread_ids))
+                     for w in s.plan if w.commit_sha and w.commit_sha not in earlier],
+            summary=sub.summary,
+        ))
+        s.submitted_at = now
+
+    store.update_state(pr.ref, record)
     return done
+
+
+def _mark_posted(store: Store, pr: PullRequest, sub: Submission) -> None:
+    """Record each reply as posted as soon as the review is, so a failure later on
+    (resolving, re-requesting) can't lead to posting them twice."""
+    def mark(s: ReviewState) -> None:
+        for r in sub.replies:
+            if r.thread_id in s.decisions:
+                s.decisions[r.thread_id].posted_reply = r.body
+
+    store.update_state(pr.ref, mark)

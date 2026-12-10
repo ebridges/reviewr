@@ -49,6 +49,9 @@ class ThreadDecision(BaseModel):
     reply: str = ""
     resolve: bool = False
     decided_at: datetime
+    # The reply as it was posted to GitHub; None until it is. A reply is posted again
+    # only if you change it afterwards.
+    posted_reply: str | None = None
 
 
 class TrackerIssue(BaseModel):
@@ -131,6 +134,28 @@ class WorkItem(BaseModel):
     edit_conflicts: list[str] = Field(default_factory=list)
 
 
+class SubmittedCommit(BaseModel):
+    sha: str
+    title: str
+    threads: int
+
+
+class SubmittedReview(BaseModel):
+    """One review posted from Respond: what went to GitHub, for its summary page and the
+    Submitted reviews list."""
+
+    submitted_at: datetime
+    review_url: str = ""
+    branch: str = ""
+    pushed: int = 0
+    replies: int = 0
+    resolved: int = 0
+    by_decision: dict[str, int] = Field(default_factory=dict)  # decision label -> replies
+    rerequested: list[str] = Field(default_factory=list)
+    commits: list[SubmittedCommit] = Field(default_factory=list)  # new in this review
+    summary: str = ""
+
+
 class ReviewState(BaseModel):
     suggestions: dict[str, Suggestion] = Field(default_factory=dict)
     suggested_for: str | None = Field(None, description="Hash of the threads suggestions cover")
@@ -140,6 +165,7 @@ class ReviewState(BaseModel):
     jira_issues: list[JiraIssue] = Field(default_factory=list)
     summary: str | None = None
     submitted_at: datetime | None = None
+    submissions: list[SubmittedReview] = Field(default_factory=list)  # oldest first
 
     def item(self, item_id: int) -> WorkItem:
         for w in self.plan:

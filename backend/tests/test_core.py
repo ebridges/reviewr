@@ -652,3 +652,50 @@ def test_agent_reply_splits_into_commit_line_and_notes():
     long = "I fixed the bulk bug in Plan.tsx. " + "It now updates the page after each change. " * 8
     change, notes = split_reply(long)
     assert change.endswith(".") and len(change) <= 240 and notes == long.strip()
+
+
+def test_submit_records_the_review_and_never_reposts(tmp_path):
+    """Respond: a posted reply isn't posted again unless you change it, and the review
+    is recorded for its summary page and the Submitted reviews list."""
+    from reviewr.store import Store
+
+    pr, _ = _fake_pr()
+    tid = pr.open_threads[0].id
+    st = Store(tmp_path / "db.sqlite")
+    now = datetime.now(UTC)
+    st.update_state(pr.ref, lambda s: (
+        s.decisions.__setitem__(tid, ThreadDecision(decision="fix", reply="Done in abc1234.", resolve=True, decided_at=now)),
+        s.plan.append(WorkItem(id=1, title="Use exception()", thread_ids=[tid], status="committed", commit_sha="abc1234def")),
+    ))
+
+    class GH:
+        def mutate(self, name, **kw):
+            return {
+                "start_review": {"addPullRequestReview": {"pullRequestReview": {"id": "R1"}}},
+                "submit_review": {"submitPullRequestReview": {"pullRequestReview": {"url": "https://x/review"}}},
+            }.get(name, {})
+
+    sub = submit.build_submission(pr, st.get_state(pr.ref), None)
+    assert [r.thread_id for r in sub.replies] == [tid]
+    submit.execute(GH(), st, pr, sub, None)
+
+    s = st.get_state(pr.ref)
+    (rec,) = s.submissions
+    assert (rec.review_url, rec.replies, rec.resolved, rec.by_decision) == ("https://x/review", 1, 1, {"Fix": 1})
+    assert [c.sha for c in rec.commits] == ["abc1234def"]
+    assert s.decisions[tid].posted_reply == "Done in abc1234."
+
+    # The thread is still open (GitHub hasn't been re-fetched): nothing to post again.
+    assert submit.build_submission(pr, s, None).replies == []
+    # Changing the reply posts it again.
+    s.decisions[tid].reply = "Done in abc1234, and tested."
+    assert len(submit.build_submission(pr, s, None).replies) == 1
+
+
+def test_submitted_before_posted_replies_were_recorded():
+    pr, _ = _fake_pr()
+    tid = pr.open_threads[0].id
+    then = datetime(2026, 12, 1, tzinfo=UTC)
+    state = ReviewState(submitted_at=datetime(2026, 12, 2, tzinfo=UTC),
+                        decisions={tid: ThreadDecision(decision="reply", reply="Because.", decided_at=then)})
+    assert submit.build_submission(pr, state, None).replies == []

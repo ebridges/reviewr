@@ -60,7 +60,14 @@ export interface Suggestion {
   stale_verdict: StaleVerdict | null;
 }
 
-export interface ThreadDecision { decision: Decision; note: string; reply: string; resolve: boolean; decided_at: string }
+export interface ThreadDecision { decision: Decision; note: string; reply: string; resolve: boolean; decided_at: string; posted_reply?: string | null }
+
+export interface SubmittedCommit { sha: string; title: string; threads: number }
+export interface SubmittedReview {
+  submitted_at: string; review_url: string; branch: string; pushed: number; replies: number; resolved: number;
+  by_decision: Record<string, number>; rerequested: string[]; commits: SubmittedCommit[]; summary: string;
+}
+export interface SubmittedPR { ref: PRRef; title: string; url: string; head_ref: string; last: SubmittedReview; reviews: number }
 
 export interface ThreadCheck { addressed: boolean; note: string }
 
@@ -157,6 +164,7 @@ export interface ReviewState {
   jira_issues: JiraIssue[];
   summary: string | null;
   submitted_at: string | null;
+  submissions: SubmittedReview[];
 }
 
 export interface PRView { pr: PullRequest; state: ReviewState }
@@ -424,6 +432,7 @@ const send = (method: string, body?: unknown): RequestInit => ({
 
 export const api = {
   prs: (which: "mine" | "review") => call<PRSummary[]>(`/api/prs?which=${which}`),
+  submitted: () => call<SubmittedPR[]>("/api/submitted"),
   setStatus: (r: PRRef, nodeId: string, status: "draft" | "ready" | "closed") =>
     call<{ state: string; is_draft?: boolean }>(`${base(r)}/status`, send("POST", { node_id: nodeId, status })),
   pr: (r: PRRef, refresh = false) => call<PRView>(`${base(r)}?refresh=${refresh}`),

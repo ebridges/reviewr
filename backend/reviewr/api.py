@@ -55,7 +55,14 @@ from reviewr.llm.planning import make_plan
 from reviewr.llm.replies import draft_replies
 from reviewr.llm.triage import suggest, threads_hash
 from reviewr.models import PRRef, PRSummary, PullRequest, StaleTrace
-from reviewr.state import RESOLVE_BY_DEFAULT, Decision, ReviewState, ThreadDecision, TrackerIssue
+from reviewr.state import (
+    RESOLVE_BY_DEFAULT,
+    Decision,
+    ReviewState,
+    SubmittedReview,
+    ThreadDecision,
+    TrackerIssue,
+)
 from reviewr.store import Store
 
 # Configured here as well as in the CLI, because `serve --reload` imports this module
@@ -153,6 +160,30 @@ def get_prs(which: str = "mine") -> list[PRSummary]:
         return list_pull_requests(github(), which)
     except GitHubError as e:
         raise HTTPException(502, str(e)) from e
+
+
+class SubmittedPR(BaseModel):
+    ref: PRRef
+    title: str
+    url: str
+    head_ref: str
+    last: SubmittedReview
+    reviews: int
+
+
+@app.get("/api/submitted")
+def get_submitted() -> list[SubmittedPR]:
+    """PRs you've posted a review on from Respond, most recent first."""
+    states = store().list_states()
+    out = []
+    for pr in store().list_prs():
+        s = states.get(pr.ref.key)
+        if not s or not s.submitted_at:
+            continue
+        last = s.submissions[-1] if s.submissions else SubmittedReview(submitted_at=s.submitted_at)
+        out.append(SubmittedPR(ref=pr.ref, title=pr.title, url=pr.url, head_ref=pr.head_ref, last=last,
+                               reviews=max(1, len(s.submissions))))
+    return sorted(out, key=lambda p: p.last.submitted_at, reverse=True)
 
 
 class StatusRequest(BaseModel):

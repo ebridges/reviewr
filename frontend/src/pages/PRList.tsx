@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, parsePrRef, type PRSummary } from "../api";
-import { prHref } from "../lib";
+import { api, parsePrRef, type PRSummary, type SubmittedPR } from "../api";
+import { plural, prHref } from "../lib";
 
 const REVIEW_LABEL: Record<string, string> = {
   CHANGES_REQUESTED: "Changes requested",
@@ -18,9 +18,10 @@ function ago(iso: string): string {
 }
 
 export function PRList() {
-  const [which, setWhich] = useState<"mine" | "review">("mine");
+  const [which, setWhich] = useState<"mine" | "review" | "submitted">("mine");
   const [url, setUrl] = useState("");
-  const prs = useQuery({ queryKey: ["prs", which], queryFn: () => api.prs(which), staleTime: 30_000 });
+  const github = which !== "submitted" ? which : null;
+  const prs = useQuery({ queryKey: ["prs", github], queryFn: () => api.prs(github!), staleTime: 30_000, enabled: !!github });
 
   const openUrl = () => {
     const ref = parsePrRef(url);
@@ -51,12 +52,17 @@ export function PRList() {
         <button role="tab" aria-selected={which === "review"} className={which === "review" ? "on" : ""} onClick={() => setWhich("review")}>
           Review requested from me
         </button>
+        <button role="tab" aria-selected={which === "submitted"} className={which === "submitted" ? "on" : ""} onClick={() => setWhich("submitted")}>
+          Submitted reviews
+        </button>
       </div>
 
-      {prs.error && <div className="banner error">{(prs.error as Error).message}</div>}
-      {prs.isLoading && <p className="muted">Loading from GitHub…</p>}
-      {prs.data && prs.data.length === 0 && <p className="muted">No open pull requests here.</p>}
-      {prs.data && prs.data.length > 0 && (
+      {which === "submitted" && <SubmittedList />}
+
+      {github && prs.error && <div className="banner error">{(prs.error as Error).message}</div>}
+      {github && prs.isLoading && <p className="muted">Loading from GitHub…</p>}
+      {github && prs.data && prs.data.length === 0 && <p className="muted">No open pull requests here.</p>}
+      {github && prs.data && prs.data.length > 0 && (
         <div className="card list">
           {prs.data.map((p) => (
             <div key={`${p.ref.owner}/${p.ref.repo}#${p.ref.number}`} className="pr-row-wrap">
@@ -120,6 +126,36 @@ function StatusMenu({ pr }: { pr: PRSummary }) {
         <option value="closed">Closed</option>
       </select>
       {change.error && <span className="error tiny">{(change.error as Error).message}</span>}
+    </div>
+  );
+}
+
+
+/** Reviews you've posted from Respond, newest first; each opens its summary. Read from
+ * reviewr's own records, so it works offline and keeps merged or closed PRs. */
+function SubmittedList() {
+  const q = useQuery({ queryKey: ["submitted"], queryFn: api.submitted });
+  if (q.error) return <div className="banner error">{(q.error as Error).message}</div>;
+  if (q.isLoading) return <p className="muted">Loading…</p>;
+  if (!q.data?.length) return <p className="muted">No submitted reviews yet. A review appears here once you post it from Respond.</p>;
+  return (
+    <div className="card list">
+      {q.data.map((p: SubmittedPR) => (
+        <a key={`${p.ref.owner}/${p.ref.repo}#${p.ref.number}`} className="pr-row" href={prHref(p.ref, "respond")}>
+          <div className="grow">
+            <div className="strong">{p.title}</div>
+            <div className="muted small">
+              {p.ref.owner}/{p.ref.repo} #{p.ref.number} · <span className="mono">{p.head_ref}</span> · submitted {ago(p.last.submitted_at)}
+            </div>
+          </div>
+          {p.last.review_url && (
+            <span className="small muted">
+              {plural(p.last.pushed, "commit")} · {plural(p.last.replies, "reply", "replies")} · {p.last.resolved} resolved
+            </span>
+          )}
+          <span className="pill ok">{p.reviews > 1 ? `Submitted · ${p.reviews} reviews` : "Submitted"}</span>
+        </a>
+      ))}
     </div>
   );
 }

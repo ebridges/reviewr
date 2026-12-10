@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { PRContext } from "../App";
-import { api, type Thread } from "../api";
-import { ResultCard, useCheckoutDetails } from "../components/ResultCard";
-import { decisionLabel, excerpt, threadTitle, where } from "../lib";
+import { api, type PullRequest, type SubmittedReview, type Thread } from "../api";
+import { CheckCircleIcon, ExternalIcon } from "../components/Icons";
+import { DECISIONS, decisionLabel, excerpt, plural, threadTitle, where } from "../lib";
 
 export function Respond({ ctx }: { ctx: PRContext }) {
   const { pr, state } = ctx.data!;
@@ -13,8 +13,17 @@ export function Respond({ ctx }: { ctx: PRContext }) {
   const [confirming, setConfirming] = useState(false);
   useEffect(() => { if (sub.data && summary === undefined) setSummary(sub.data.summary); }, [sub.data, summary]);
 
-  // "No action" threads get no reply, so they don't appear here.
-  const decided = pr.threads.filter((t) => !t.is_resolved && state.decisions[t.id] && state.decisions[t.id].decision !== "no_action");
+  const s = sub.data;
+  // Only replies still to post: "No action" threads get none, and a reply already on
+  // GitHub isn't posted again unless you change it (the submission leaves those out).
+  const pendingIds = s ? new Set([...s.replies.map((r) => r.thread_id), ...s.missing_replies]) : null;
+  const decided = pr.threads.filter((t) => !t.is_resolved && state.decisions[t.id] && state.decisions[t.id].decision !== "no_action"
+    && (!pendingIds || pendingIds.has(t.id)));
+  const last: SubmittedReview | undefined = state.submissions?.at(-1)
+    ?? (state.submitted_at ? { submitted_at: state.submitted_at, review_url: "", branch: pr.head_ref, pushed: 0, replies: 0,
+      resolved: 0, by_decision: {}, rerequested: [], commits: [], summary: "" } : undefined);
+  // Submitted, and nothing new since: the round is over.
+  const done = !!last && !!s && !confirming && s.replies.length + s.missing_replies.length + s.commits_to_push === 0;
   const reviewers = [...new Set(decided.map((t) => t.comments[0]?.author ?? "ghost"))];
   const [tab, setTab] = useState<string>();
   const activeTab = tab ?? reviewers[0];
@@ -25,19 +34,25 @@ export function Respond({ ctx }: { ctx: PRContext }) {
   const noActionOnly = decided.length === 0 && Object.values(state.decisions).some((d) => d.decision === "no_action");
   const submit = useMutation({
     mutationFn: () => api.submit(pr.ref),
-    onSuccess: () => { setConfirming(false); qc.invalidateQueries({ queryKey: ["pr"] }); },
+    onSuccess: () => { setConfirming(false); qc.invalidateQueries({ queryKey: ["pr"] }); qc.invalidateQueries({ queryKey: ["submitted"] }); },
   });
   const saveSummary = () => { if (summary !== undefined && summary !== sub.data?.summary) api.setSummary(pr.ref, summary).then(ctx.setState); };
 
-  const s = sub.data;
-  const checkout = useCheckoutDetails(pr.ref);
   const resolveCount = s?.replies.filter((r) => r.resolve).length ?? 0;
+
+  if (done) return <main className="page narrow"><Submitted pr={pr} last={last} rounds={state.submissions?.length ?? 1} /></main>;
 
   return (
     <main className="page narrow">
+      {last && (
+        <p className="hint">
+          You posted a review on {when(last.submitted_at)}. These are the replies since.
+          {last.review_url && <> <a href={last.review_url} target="_blank" rel="noreferrer">See that review on GitHub</a></>}
+        </p>
+      )}
       <div className="page-head">
         <div className="grow">
-          <h1>{decided.length} draft replies</h1>
+          <h1>{plural(decided.length, last ? "new draft reply" : "draft reply", last ? "new draft replies" : "draft replies")}</h1>
           <p className="muted">Written from your decisions and commits: one or two sentences each, with the commit where there is one. Nothing is posted until you submit.</p>
         </div>
         {missing > 0 && (
@@ -47,21 +62,6 @@ export function Respond({ ctx }: { ctx: PRContext }) {
         )}
       </div>
       {draft.error && <div className="banner error">{(draft.error as Error).message}</div>}
-      {state.submitted_at && (
-        <ResultCard
-          prRef={pr.ref}
-          title="Review submitted"
-          status="Posted"
-          summary={submit.data
-            ? <>{submit.data.done.map((d) => d.replace(/:\s*https?:\S+$/, "")).join(". ")}.</>
-            : <>Your replies were posted on {new Date(state.submitted_at).toLocaleString()}.</>}
-          details={[
-            { label: "Pull request", value: pr.url },
-            { label: "Review", value: submit.data?.done.map((d) => d.match(/https?:\S+/)?.[0]).find(Boolean) },
-            ...checkout,
-          ]}
-        />
-      )}
 
       <section className="card stack-gap">
         <div className="row-between">
@@ -117,14 +117,11 @@ export function Respond({ ctx }: { ctx: PRContext }) {
             </ol>
             <p className="muted small">Reviewers can see all of this as soon as it's posted. Replies go out one per second.</p>
             {submit.error && <p className="error small">{(submit.error as Error).message}</p>}
-            {submit.data && <ul className="small">{submit.data.done.map((d) => <li key={d}>{d}</li>)}</ul>}
             <div className="row-wrap end">
-              <button className="btn" onClick={() => setConfirming(false)}>{submit.data ? "Close" : "Cancel"}</button>
-              {!submit.data && (
-                <button className="btn primary" onClick={() => submit.mutate()} disabled={submit.isPending}>
-                  {submit.isPending ? "Posting…" : "Push and submit review"}
-                </button>
-              )}
+              <button className="btn" onClick={() => setConfirming(false)} disabled={submit.isPending}>Cancel</button>
+              <button className="btn primary" onClick={() => submit.mutate()} disabled={submit.isPending}>
+                {submit.isPending ? "Posting…" : "Push and submit review"}
+              </button>
             </div>
           </div>
         </div>
@@ -156,5 +153,83 @@ function ReplyCard({ ctx, thread }: { ctx: PRContext; thread: Thread }) {
         Resolve thread after replying
       </label>
     </section>
+  );
+}
+
+const when = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+const decisionKey = (label: string) => DECISIONS.find((d) => d.label === label)?.key ?? "no_action";
+
+/** Respond once the review is posted and nothing new is waiting: what went out, and that you're done. */
+function Submitted({ pr, last, rounds }: { pr: PullRequest; last: SubmittedReview; rounds: number }) {
+  const detailed = !!last.review_url;
+  const stats = [
+    { n: last.pushed, label: last.pushed === 1 ? "commit pushed" : "commits pushed" },
+    { n: last.replies, label: last.replies === 1 ? "reply posted" : "replies posted" },
+    { n: last.resolved, label: last.resolved === 1 ? "thread resolved" : "threads resolved" },
+    ...(last.rerequested.length ? [{ n: last.rerequested.length, label: last.rerequested.length === 1 ? "review re-requested" : "reviews re-requested" }] : []),
+  ];
+  const answered = Object.entries(last.by_decision).sort((a, b) => b[1] - a[1]);
+  const who = last.rerequested.length ? last.rerequested.join(", ") : "the reviewers";
+
+  return (
+    <div className="stack-gap">
+      <section className="done-hero" aria-labelledby="done-title">
+        <div className="done-mark" aria-hidden="true">
+          <span className="done-burst">{Array.from({ length: 12 }, (_, i) => <i key={i} style={{ ["--i" as string]: i }} />)}</span>
+          <CheckCircleIcon size={56} />
+        </div>
+        <h1 id="done-title">Review round done</h1>
+        <p className="done-lede">Nice work. Everything is on GitHub, and it's {who}{who === "the reviewers" ? "'" : "'s"} move now.</p>
+        <p className="muted small">
+          Posted {when(last.submitted_at)}{last.branch && <> to <span className="mono">{last.branch}</span></>}
+          {rounds > 1 && <> · review {rounds} on this pull request</>}
+        </p>
+      </section>
+
+      {detailed && (
+        <div className="done-stats">
+          {stats.map((x) => <div key={x.label} className="done-stat"><strong>{x.n}</strong><span>{x.label}</span></div>)}
+        </div>
+      )}
+
+      {last.commits.length > 0 && (
+        <section className="card stack-gap">
+          <h2>What changed</h2>
+          <ul className="done-commits">
+            {last.commits.map((c) => (
+              <li key={c.sha}><span className="mono muted">{c.sha.slice(0, 7)}</span><span className="grow">{c.title}</span>
+                <span className="muted small">{plural(c.threads, "thread")}</span></li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {answered.length > 0 && (
+        <section className="card stack-gap">
+          <h2>How you answered</h2>
+          <div className="row-wrap">
+            {answered.map(([label, n]) => (
+              <span key={label} className={`done-answer dec-${decisionKey(label)}`}><i aria-hidden="true" />{label}<strong>{n}</strong></span>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {last.summary && (
+        <details className="card">
+          <summary className="strong">The summary comment you posted</summary>
+          <p className="pre-wrap small done-summary">{last.summary}</p>
+        </details>
+      )}
+
+      <div className="row-wrap">
+        {last.review_url && <a className="btn" href={last.review_url} target="_blank" rel="noreferrer">See the review on GitHub <ExternalIcon /></a>}
+        <a className="btn" href={pr.url} target="_blank" rel="noreferrer">Open the pull request <ExternalIcon /></a>
+        <span className="spacer" />
+        <a className="btn primary" href="#/">Back to all pull requests</a>
+      </div>
+    </div>
   );
 }
