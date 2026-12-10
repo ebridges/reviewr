@@ -34,8 +34,9 @@ one item."""
 NEAR_LINES = 30
 
 
-def make_plan(pr: PullRequest, state: ReviewState, cfg: LLMConfig) -> list[WorkItem]:
-    fix_ids = state.fix_thread_ids()
+def make_plan(pr: PullRequest, state: ReviewState, cfg: LLMConfig, thread_ids: list[str] | None = None) -> list[WorkItem]:
+    """Group Fix threads into work items: `thread_ids`, or every Fix thread."""
+    fix_ids = state.fix_thread_ids() if thread_ids is None else thread_ids
     if not fix_ids:
         return []
     blocks = []

@@ -9,7 +9,7 @@ import {
 } from "../components/Icons";
 import { DecisionKey, PathChip, SegmentBar, StatusDots, decisionSegments, itemProgress, threadLine } from "../components/Visual";
 import { api, type Decision, type IssueTrackerId, type PullRequest, type ReviewState, type Thread, type WorkItem } from "../api";
-import { excerpt, plural, prHref, threadTitle, useAIName, usePathPrefix } from "../lib";
+import { currentPlan, excerpt, plural, prHref, threadTitle, unplannedFixIds, useAIName, usePathPrefix } from "../lib";
 
 /** Work items shown before "Show N more". */
 const SHOW_ITEMS = 10;
@@ -22,7 +22,10 @@ export function Plan({ ctx }: { ctx: PRContext }) {
     const d = state.decisions[t.id];
     if (d) counts.set(d.decision, (counts.get(d.decision) ?? 0) + 1);
   }
-  const fixes = counts.get("fix") ?? 0;
+  // This round's Fix threads: in this round's work items, or still needing one. Threads
+  // fixed in an earlier review stay with that review.
+  const fixes = currentPlan(state).flatMap((w) => w.thread_ids).length + unplannedFixIds(pr, state).length;
+  const earlier = state.plan.filter((w) => w.submitted);
   const undecided = open.filter((t) => !state.decisions[t.id]).length;
   const toPost = [...counts.entries()].filter(([k]) => k !== "no_action").reduce((a, [, n]) => a + n, 0);
   const deferred = counts.get("defer") ?? 0;
@@ -52,6 +55,7 @@ export function Plan({ ctx }: { ctx: PRContext }) {
         </div>
         <aside className="plan-side">
           <FromTriage ctx={ctx} counts={counts} undecided={undecided} total={open.length} />
+          {earlier.length > 0 && <EarlierWork ctx={ctx} items={earlier} />}
           {(deferred > 0 || state.jira_issues.length > 0) && <FollowUpIssue ctx={ctx} />}
         </aside>
       </div>
@@ -74,7 +78,9 @@ function WorkPlan({ ctx, fixes }: { ctx: PRContext; fixes: number }) {
   const { pr, state } = ctx.data!;
   const aiName = useAIName();
   const prefix = usePathPrefix(pr.threads);
-  const items = state.plan;
+  const items = currentPlan(state);
+  const earlier = state.plan.filter((w) => w.submitted);
+  const unplanned = unplannedFixIds(pr, state);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [merged, setMerged] = useState<Set<number>>(new Set());
@@ -142,7 +148,7 @@ function WorkPlan({ ctx, fixes }: { ctx: PRContext; fixes: number }) {
     // Show the new order right away; the server's copy replaces it. Only the latest
     // reorder's response is applied, so overlapping requests can't leave an older order.
     const seq = ++orderSeq.current;
-    ctx.setState({ ...state, plan: order.map((x) => items.find((w) => w.id === x)!) });
+    ctx.setState({ ...state, plan: [...earlier, ...order.map((x) => items.find((w) => w.id === x)!)] });
     setError(undefined);
     api.planOrder(pr.ref, order).then(
       (st) => { if (seq === orderSeq.current) ctx.setState(st); },
@@ -192,6 +198,15 @@ function WorkPlan({ ctx, fixes }: { ctx: PRContext; fixes: number }) {
           with why) and change the plan only on Apply / Keep current. Needs a backend that
           returns a proposal without saving it; today regrouping saves at once. */}
       {result && <p role="status" className="result-line">{result}</p>}
+      {items.length > 0 && unplanned.length > 0 && (
+        <section className="card unplanned-bar" aria-label="Fix threads without a work item">
+          <span className="grow"><strong>{plural(unplanned.length, "Fix thread")} without a work item.</strong>{" "}
+            <span className="muted">{started ? "Work has started, so they get new items after the others." : "Grouping again plans them with the rest."}</span></span>
+          <button className="btn primary sm" onClick={() => { setResult(undefined); group.mutate(); }} disabled={group.isPending}>
+            {group.isPending ? "Planning…" : `Plan ${plural(unplanned.length, "new fix", "new fixes")}`}
+          </button>
+        </section>
+      )}
       {(group.error || draftAll.error || error) && (
         <div className="banner error">{((group.error || draftAll.error) as Error | null)?.message ?? error}</div>
       )}
@@ -358,7 +373,7 @@ function FromTriage({ ctx, counts, undecided, total }: { ctx: PRContext; counts:
         <a className="tri-row" href="#work-items">
           <DecisionKey decision="fix" look="suggested" />
           <span className="tri-n">{fixes}</span>
-          <span className="tri-label">Fix <ArrowRightIcon className="arrow" /><span className="muted">{plural(state.plan.length, "work item")}</span></span>
+          <span className="tri-label">Fix <ArrowRightIcon className="arrow" /><span className="muted">{plural(currentPlan(state).length, "work item")}</span></span>
         </a>
         {deferred > 0 && (
           <a className="tri-row" href="#issue-h">
@@ -475,4 +490,23 @@ function FollowUpIssue({ ctx }: { ctx: PRContext }) {
 
 function TrackerIcon({ tracker, size }: { tracker: IssueTrackerId; size?: number }) {
   return <BrandIcon name={tracker === "jira" ? "atlassian" : "github"} size={size} />;
+}
+
+/** Work items committed and posted in earlier reviews: history, out of this round's plan. */
+function EarlierWork({ ctx, items }: { ctx: PRContext; items: WorkItem[] }) {
+  const { pr, state } = ctx.data!;
+  const reviews = state.submissions?.length ?? 1;
+  return (
+    <details className="panel earlier-work">
+      <summary className="strong">Earlier {reviews === 1 ? "review" : "reviews"} · {plural(items.length, "work item")}</summary>
+      <ul className="earlier-list">
+        {items.map((w) => (
+          <li key={w.id}>
+            <span className="mono muted tiny">{w.commit_sha?.slice(0, 7)}</span>
+            <a className="grow small" href={prHref(pr.ref, "fix", String(w.id))}>{w.title}</a>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
 }

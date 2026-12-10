@@ -699,3 +699,38 @@ def test_submitted_before_posted_replies_were_recorded():
     state = ReviewState(submitted_at=datetime(2026, 12, 2, tzinfo=UTC),
                         decisions={tid: ThreadDecision(decision="reply", reply="Because.", decided_at=then)})
     assert submit.build_submission(pr, state, None).replies == []
+
+
+def test_rounds_keep_earlier_work_out_of_the_plan():
+    """Plan: after a review is posted its committed items are history; a thread decided
+    Fix since then needs a work item of its own."""
+    from datetime import timedelta
+
+    posted = datetime(2026, 12, 10, 17, 30, tzinfo=UTC)
+    before, after = posted - timedelta(hours=1), posted + timedelta(hours=1)
+    state = ReviewState.model_validate({
+        "submitted_at": posted.isoformat(),
+        "decisions": {
+            "T1": {"decision": "fix", "reply": "Done in abc1234.", "decided_at": before.isoformat()},
+            "T2": {"decision": "fix", "reply": "", "decided_at": after.isoformat()},
+            "T3": {"decision": "reply", "reply": "Because.", "decided_at": before.isoformat()},
+        },
+        "plan": [{"id": 1, "title": "Old fix", "thread_ids": ["T1"], "status": "committed", "commit_sha": "abc1234"}],
+    })
+    # Saved before reviewr kept rounds: filled in from submitted_at, once.
+    assert state.plan[0].submitted and len(state.submissions) == 1
+    assert [c.sha for c in state.submissions[0].commits] == ["abc1234"]
+    assert state.decisions["T3"].posted_reply == "Because." and state.decisions["T2"].posted_reply is None
+    assert state.current_plan() == []
+    assert state.unplanned_fix_ids() == ["T2"]
+    again = ReviewState.model_validate_json(state.model_dump_json())
+    assert len(again.submissions) == 1
+
+    # Deciding T1 again after the review makes it this round's work too.
+    state.decisions["T1"].decided_at = after
+    assert state.unplanned_fix_ids() == ["T1", "T2"]
+
+    # The page orders this round's items only; earlier ones stay first.
+    state.plan += [WorkItem(id=2, title="a", thread_ids=["T2"]), WorkItem(id=3, title="b", thread_ids=["T1"])]
+    state.reorder_plan([3, 2])
+    assert [w.id for w in state.plan] == [1, 3, 2]

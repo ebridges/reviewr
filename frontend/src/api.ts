@@ -73,6 +73,7 @@ export interface ThreadCheck { addressed: boolean; note: string }
 
 export interface WorkItem {
   id: number;
+  submitted?: boolean; // committed and posted in an earlier review
   title: string;
   thread_ids: string[];
   mode: "agent" | "me";

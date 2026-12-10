@@ -36,7 +36,7 @@ class Submission(BaseModel):
 
 def default_summary(pr: PullRequest, state: ReviewState) -> str:
     lines = []
-    committed = [w for w in state.plan if w.commit_sha]
+    committed = [w for w in state.current_plan() if w.commit_sha]
     if committed:
         lines.append(f"Addressed the review in {len(committed)} commit{'s' * (len(committed) != 1)}:")
         lines.append("")
@@ -88,10 +88,8 @@ def build_submission(pr: PullRequest, state: ReviewState, work: Path | None, pus
 
 
 def _posted(state: ReviewState, d) -> bool:
-    if d.posted_reply is not None:
-        return d.reply == d.posted_reply
-    # Submitted before reviewr recorded posted replies: anything decided before then went out.
-    return not state.submissions and state.submitted_at is not None and d.decided_at <= state.submitted_at
+    # Reviews posted before reviewr recorded replies are filled in when the state loads.
+    return d.posted_reply is not None and d.reply == d.posted_reply
 
 
 def execute(gh: GitHubClient, store: Store, pr: PullRequest, sub: Submission, work: Path | None) -> list[str]:
@@ -135,6 +133,9 @@ def execute(gh: GitHubClient, store: Store, pr: PullRequest, sub: Submission, wo
             summary=sub.summary,
         ))
         s.submitted_at = now
+        for w in s.plan:
+            if w.status == "committed":
+                w.submitted = True
 
     store.update_state(pr.ref, record)
     return done

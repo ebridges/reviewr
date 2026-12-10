@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, type CISession, type MergeSession, type PRView } from "../api";
-import { prHref, useAIName } from "../lib";
+import { currentPlan, prHref, useAIName } from "../lib";
 import { ciKey } from "../pages/CI";
 import { mergeKey } from "../pages/Merge";
 import { Spinner } from "./Spinner";
@@ -41,7 +41,7 @@ export function WorkingBar({ view }: { view: PRView }) {
   const drafting = groups.find((g) => g.key === "draft");
   if (drafting) {
     // How far the batch is: agent items no longer drafting, of all agent items.
-    const agent = view.state.plan.filter((w) => w.mode === "agent");
+    const agent = currentPlan(view.state).filter((w) => w.mode === "agent");
     drafting.progress = [agent.filter((w) => w.status !== "drafting" && w.status !== "pending").length, agent.length];
   }
   const m = merge.data?.session;

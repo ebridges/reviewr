@@ -355,10 +355,25 @@ def post_plan(owner: str, repo: str, number: int) -> ReviewState:
     ref = _ref(owner, repo, number)
     pr = _load_pr(ref)
     state = store().get_state(ref)
-    if any(w.status in ("drafting", "committed") for w in state.plan):
-        raise HTTPException(409, "Work has started on this plan; it can't be regenerated.")
-    items = _llm(make_plan, pr, state, load_config().llm)
-    return store().update_state(ref, lambda s: setattr(s, "plan", items))
+    earlier = [w for w in state.plan if w.submitted]
+    current = state.current_plan()
+    if any(w.status in ("drafting", "committed") for w in current):
+        # Work has started: plan only the Fix threads with no work item yet, after the rest.
+        keep, todo = current, state.unplanned_fix_ids()
+        if not todo:
+            raise HTTPException(409, "Every Fix thread already has a work item, and work has started, so the plan can't be regrouped.")
+    else:
+        keep, todo = [], state.unplanned_fix_ids() + [t for w in current for t in w.thread_ids]
+        todo = [t for t in state.fix_thread_ids() if t in set(todo)]  # in decision order
+    new = _llm(make_plan, pr, state, load_config().llm, todo)
+    start = max((w.id for w in earlier + keep), default=0)
+    for n, w in enumerate(new, 1):
+        w.id = start + n
+
+    def apply(s: ReviewState) -> None:
+        s.plan = earlier + keep + new
+
+    return store().update_state(ref, apply)
 
 
 class PlanOrder(BaseModel):

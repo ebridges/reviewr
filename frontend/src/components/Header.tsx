@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, type ReactNode } from "react";
 import type { PRRef, PRView } from "../api";
-import { prHref, type Route } from "../lib";
+import { prHref, type Route, currentPlan, unplannedFixIds } from "../lib";
 import { ciSteps, useCIStatus } from "../pages/CI";
 import { mergeStatus, mergeSteps, useBranchStatus, type WorkflowStep } from "../pages/Merge";
 import { BrandIcon } from "./Brand";
@@ -65,13 +65,15 @@ export function nextStep(page: string, ref: PRRef, view: PRView): { href: string
   const open = pr.threads.filter((t) => !t.is_resolved);
   const decisions = open.map((t) => state.decisions[t.id]?.decision);
   const allDecided = open.length > 0 && decisions.every(Boolean);
-  const fixIds = open.filter((t) => state.decisions[t.id]?.decision === "fix").map((t) => t.id);
-  const planned = new Set(state.plan.flatMap((w) => w.thread_ids));
+  const plan = currentPlan(state);
+  const unplanned = unplannedFixIds(pr, state);
+  // Fix threads this round: in this round's items, or still needing one.
+  const fixIds = [...plan.flatMap((w) => w.thread_ids), ...unplanned];
   const ready = {
     overview: !!state.suggested_at || allDecided,
     triage: allDecided,
-    plan: allDecided && state.plan.length > 0 && fixIds.every((id) => planned.has(id)),
-    fix: state.plan.length > 0 && state.plan.every((w) => w.status === "committed"),
+    plan: allDecided && plan.length > 0 && unplanned.length === 0,
+    fix: plan.length > 0 && plan.every((w) => w.status === "committed"),
   }[page as "overview" | "triage" | "plan" | "fix"] ?? false;
 
   if (allDecided && !fixIds.length && (page === "triage" || page === "plan")) {
@@ -89,10 +91,11 @@ export function StepBar({ route, view, end }: { route: Route; view?: PRView; end
   const st = view?.state;
   const open = pr?.threads.filter((t) => !t.is_resolved) ?? [];
   const decided = open.filter((t) => st?.decisions[t.id]).length;
-  const committed = st?.plan.filter((w) => w.status === "committed").length ?? 0;
+  const plan = st ? currentPlan(st) : [];
+  const committed = plan.filter((w) => w.status === "committed").length;
   const counts: Record<string, string> = {
     triage: pr ? ` · ${decided}/${open.length}` : "",
-    fix: st?.plan.length ? ` · ${committed}/${st.plan.length}` : "",
+    fix: plan.length ? ` · ${committed}/${plan.length}` : "",
   };
   return (
     <div className="step-bar">

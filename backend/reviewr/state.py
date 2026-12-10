@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from reviewr.checks import CheckReport
 
@@ -132,6 +132,8 @@ class WorkItem(BaseModel):
     proposed_fix: ProposedFix | None = None
     # Files where your uncommitted edits, merged back after the commit, conflicted with it.
     edit_conflicts: list[str] = Field(default_factory=list)
+    # Committed and posted in an earlier review: kept as history, out of this round's plan.
+    submitted: bool = False
 
 
 class SubmittedCommit(BaseModel):
@@ -167,6 +169,36 @@ class ReviewState(BaseModel):
     submitted_at: datetime | None = None
     submissions: list[SubmittedReview] = Field(default_factory=list)  # oldest first
 
+    @model_validator(mode="after")
+    def _from_before_rounds(self) -> ReviewState:
+        """State saved by a reviewr that recorded only submitted_at: what was decided and
+        committed before then went out in that review. Recorded once, as its submission."""
+        if self.submitted_at and not self.submissions:
+            for d in self.decisions.values():
+                if (d.posted_reply is None and d.decided_at <= self.submitted_at and d.reply.strip()
+                        and d.decision not in NO_REPLY):
+                    d.posted_reply = d.reply
+            commits = []
+            for w in self.plan:
+                if w.status == "committed" and w.commit_sha:
+                    w.submitted = True
+                    commits.append(SubmittedCommit(sha=w.commit_sha, title=w.title, threads=len(w.thread_ids)))
+            self.submissions.append(SubmittedReview(submitted_at=self.submitted_at, commits=commits))
+        return self
+
+    def current_plan(self) -> list[WorkItem]:
+        """This round's work items: earlier reviews' are kept as history."""
+        return [w for w in self.plan if not w.submitted]
+
+    def unplanned_fix_ids(self) -> list[str]:
+        """Fix threads with no work item this round. A thread already fixed in an earlier
+        review counts only if you decided it again since."""
+        current = {t for w in self.current_plan() for t in w.thread_ids}
+        earlier = {t for w in self.plan if w.submitted for t in w.thread_ids}
+        last = self.submissions[-1].submitted_at if self.submissions else None
+        return [tid for tid in self.fix_thread_ids() if tid not in current
+                and (tid not in earlier or (last is not None and self.decisions[tid].decided_at > last))]
+
     def item(self, item_id: int) -> WorkItem:
         for w in self.plan:
             if w.id == item_id:
@@ -180,6 +212,9 @@ class ReviewState(BaseModel):
         """Put the work items in this order (the order they're drafted and committed in).
         Committed items are already in git, so they must stay first, in their commit order."""
         by_id = {w.id: w for w in self.plan}
+        earlier = [w.id for w in self.plan if w.submitted]
+        if earlier and sorted(ids) == sorted(w.id for w in self.current_plan()):
+            ids = earlier + list(ids)  # the page orders this round's items only
         if sorted(ids) != sorted(by_id):
             raise ValueError("The new order must list every work item once.")
         committed = [w.id for w in self.plan if w.status == "committed"]

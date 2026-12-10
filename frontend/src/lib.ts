@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { api, type Decision, type PRRef, type PRView, type ReviewState, type Thread } from "./api";
+import { api, type Decision, type PRRef, type PRView, type PullRequest, type ReviewState, type Thread, type WorkItem } from "./api";
 
 export const DECISIONS: { key: Decision; label: string; shortcut: string }[] = [
   { key: "fix", label: "Fix", shortcut: "f" },
@@ -155,3 +155,17 @@ export function usePathPrefix(threads: Thread[]): string {
 export const shortTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+
+/** This round's work items: those committed and posted in an earlier review are history. */
+export const currentPlan = (state: ReviewState): WorkItem[] => state.plan.filter((w) => !w.submitted);
+
+/** Fix threads with no work item this round. One already fixed in an earlier review counts
+ *  only if you decided it again since. Mirrors ReviewState.unplanned_fix_ids. */
+export function unplannedFixIds(pr: PullRequest, state: ReviewState): string[] {
+  const current = new Set(currentPlan(state).flatMap((w) => w.thread_ids));
+  const earlier = new Set(state.plan.filter((w) => w.submitted).flatMap((w) => w.thread_ids));
+  const last = state.submissions?.at(-1)?.submitted_at;
+  return pr.threads.filter((t) => !t.is_resolved && state.decisions[t.id]?.decision === "fix").map((t) => t.id)
+    .filter((id) => !current.has(id) && (!earlier.has(id) || (!!last && state.decisions[id].decided_at > last)));
+}

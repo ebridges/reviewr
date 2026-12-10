@@ -16,27 +16,30 @@ import {
 } from "../components/Icons";
 import { Avatar, ClaudeNote, Hint, MiniStep, PathChip, StatusDots, itemProgress, threadLine } from "../components/Visual";
 import { wrongBranch } from "../components/useWorkspace";
-import { plainText, plural, prHref, storageGet, storageSet, threadTitle, useAIName, useEditor, usePathPrefix } from "../lib";
+import { plainText, plural, prHref, storageGet, storageSet, threadTitle, useAIName, useEditor, usePathPrefix, currentPlan } from "../lib";
 import { EditConflicts, EditsConflictPrompt } from "../components/EditConflicts";
 
 type StepState = "done" | "now" | "todo";
 
 export function Fix({ ctx, arg }: { ctx: PRContext; arg?: string }) {
   const { pr, state } = ctx.data!;
-  if (!state.plan.length) {
+  const plan = currentPlan(state);
+  // An earlier review's item still opens by its link; the list shows this round's.
+  const linked = state.plan.find((w) => String(w.id) === arg);
+  if (!plan.length && !linked) {
     return (
       <main className="page">
-        <p className="muted">No work items yet. <a href={prHref(pr.ref, "plan")}>Group the fixes in Plan</a> first.</p>
+        <p className="muted">No work items {state.submissions?.length ? "since your last review" : "yet"}. <a href={prHref(pr.ref, "plan")}>Group the fixes in Plan</a> first.</p>
       </main>
     );
   }
-  const item = state.plan.find((w) => String(w.id) === arg) ?? state.plan.find((w) => w.status !== "committed") ?? state.plan[0];
-  const allCommitted = state.plan.every((w) => w.status === "committed");
+  const item = linked ?? plan.find((w) => w.status !== "committed") ?? plan[0];
+  const allCommitted = plan.length > 0 && plan.every((w) => w.status === "committed");
   return (
     <main className="page wide">
       {allCommitted && (
         <StepDone step={nextStep("fix", pr.ref, ctx.data!)}>
-          <strong>All {plural(state.plan.length, "work item")} committed.</strong>{" "}
+          <strong>All {plural(plan.length, "work item")} committed.</strong>{" "}
           <span className="muted">Respond pushes them with your replies.</span>
         </StepDone>
       )}
@@ -52,8 +55,8 @@ export function Fix({ ctx, arg }: { ctx: PRContext; arg?: string }) {
 function FixTree({ ctx, current }: { ctx: PRContext; current: WorkItem }) {
   const { pr, state } = ctx.data!;
   const groups = [
-    { key: "me", label: "Yours", icon: <PersonIcon size={14} />, items: state.plan.filter((w) => w.mode === "me") },
-    { key: "agent", label: "Agent", icon: <SparkleIcon className="accent-icon" />, items: state.plan.filter((w) => w.mode === "agent") },
+    { key: "me", label: "Yours", icon: <PersonIcon size={14} />, items: currentPlan(state).filter((w) => w.mode === "me") },
+    { key: "agent", label: "Agent", icon: <SparkleIcon className="accent-icon" />, items: currentPlan(state).filter((w) => w.mode === "agent") },
   ].filter((g) => g.items.length);
   return (
     <aside className="fix-tree" aria-label="Work items">
@@ -210,9 +213,10 @@ function ItemView({ ctx, item }: { ctx: PRContext; item: WorkItem }) {
   const threads = threadsOf(pr, item);
   const agent = item.mode === "agent";
   const committed = item.status === "committed";
-  const i = state.plan.findIndex((w) => w.id === item.id);
-  const prev = state.plan[i - 1];
-  const next = state.plan[i + 1];
+  const plan = item.submitted ? state.plan.filter((w) => w.submitted) : currentPlan(state);
+  const i = plan.findIndex((w) => w.id === item.id);
+  const prev = plan[i - 1];
+  const next = plan[i + 1];
   const href = (w: WorkItem) => prHref(pr.ref, "fix", String(w.id));
 
   // Your uncommitted changes (your items): what you saved in your editor.
@@ -253,7 +257,7 @@ function ItemView({ ctx, item }: { ctx: PRContext; item: WorkItem }) {
       <div className="fix-head">
         <div className="fix-head-text">
           <div className="row-wrap small muted">
-            <span>Work item {i + 1} of {state.plan.length}</span>
+            <span>{item.submitted ? "Earlier review · " : ""}Work item {i + 1} of {plan.length}</span>
             <span className={`owner-chip ${agent ? "agent" : ""}`}>
               {agent ? <SparkleIcon size={13} /> : <PersonIcon />}
               {agent ? (item.status === "ready" || committed ? "Agent drafted this" : "The agent drafts this") : "You’re doing this one"}
@@ -774,7 +778,7 @@ function CommittedCard({ ctx, item }: { ctx: PRContext; item: WorkItem }) {
   const checkout = useCheckoutDetails(pr.ref);
   const work = useWork(ctx);
   const pushed = work.data?.ahead === 0;
-  const next = state.plan.find((w) => w.id !== item.id && w.status !== "committed");
+  const next = currentPlan(state).find((w) => w.id !== item.id && w.status !== "committed");
   return (
     <ResultCard
       prRef={pr.ref}
