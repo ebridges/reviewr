@@ -777,7 +777,7 @@ function CommittedCard({ ctx, item }: { ctx: PRContext; item: WorkItem }) {
         ? <>This work item is committed and on GitHub.</>
         : <>This work item is committed on your branch. <MiniStep label="Respond" icon={<ArrowUpIcon size={12} />} /> pushes it, together with your replies.</>}
       details={[...checkout, { label: "Commit", value: item.commit_sha }]}
-      actions={next && <a className="btn primary" href={prHref(pr.ref, "fix", String(next.id))}>Go to {next.title} <span aria-hidden="true">→</span></a>}
+      actions={next && <a className="btn primary" href={prHref(pr.ref, "fix", String(next.id))} title={next.title}>Go to next work item <span aria-hidden="true">→</span></a>}
     >
       <EditConflicts files={item.edit_conflicts} />
       {item.patch && <details className="small"><summary>The agent's patch</summary><DiffView text={item.patch} /></details>}
