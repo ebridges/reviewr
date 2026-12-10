@@ -1,9 +1,12 @@
 # `reviewr`
 
-A desktop app for getting through review comments on large GitHub pull requests.
-Claude or Codex reads every thread, suggests what to do with it, groups the fixes
-into commits and drafts them. You make each decision and check each patch. Nothing
-reaches GitHub until you submit.
+![](docs/media/banner.png)
+
+> HITL for reviewing pull requests
+
+
+A desktop workflow for getting through reviews on large pull requests.
+
 
 ## Why
 
@@ -14,7 +17,7 @@ files. Working through them one at a time means reading each thread, deciding,
 switching to the editor, fixing, testing, committing and replying, a hundred times.
 
 `reviewr` turns that into a few passes over the whole PR. You decide what to do,
-the agent does the typing, and you check its work before anything is committed.
+you decide if the agent does the typing, and you check its work before anything is committed.
 
 ## How it saves time
 
