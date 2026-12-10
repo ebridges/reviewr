@@ -67,8 +67,7 @@ def agent_prompt(pr: PullRequest, state: ReviewState, item: WorkItem) -> str:
         "",
         (
             "Make the smallest change that does what each reviewer asked. Don't change unrelated code, "
-            "don't reformat files, and don't commit. When you're done, reply with one short paragraph "
-            "saying what you changed."
+            "don't reformat files, and don't commit. " + DONE_REPLY
         ),
     ]
     for n, tid in enumerate(item.thread_ids, 1):
@@ -101,9 +100,53 @@ its root.
 You have file tools only: view and edit files with the text editor tool, list files with
 find_files, and search their contents with search. You can't run commands, tests or builds.
 Look at the relevant code before you change it. When you're done, stop calling tools and reply
-with one short paragraph saying what you changed and anything you weren't sure about."""
+with what you changed and anything you weren't sure about, in the form the prompt asks for if it
+asks for one."""
 
 MAX_TURNS = 80
+
+# How the agent ends, so reviewr can put the change in the commit message and the rest on
+# the Fix page. Asked for in every prompt (Claude and Codex alike).
+DONE_REPLY = (
+    "When you're done, reply in exactly this form:\n"
+    "CHANGE: <one sentence in the imperative saying what the change does, as a commit message "
+    "would, e.g. \"Clear the selection only after the bulk update succeeds.\" No \"I\".>\n"
+    "NOTES: <anything you weren't sure about or couldn't check; leave this line out if there's nothing>"
+)
+
+
+def split_reply(text: str) -> tuple[str, str]:
+    """(the change, for the commit message; notes for the author) from the agent's final
+    reply. A reply without a CHANGE line keeps its first sentences, cut at a sentence end,
+    and puts the rest in the notes."""
+    change, notes, rest = "", [], []
+    for line in text.strip().splitlines():
+        head, _, body = line.partition(":")
+        key = head.strip().strip("*").upper()
+        body = body.strip().lstrip("*").strip()  # "**CHANGE:** …" in Markdown
+        if key == "CHANGE" and not change:
+            change = body
+        elif key == "NOTES":
+            notes.append(body)
+        elif change:
+            notes.append(line.strip())
+        else:
+            rest.append(line.strip())
+    if change:
+        return change, "\n".join(n for n in notes if n).strip()
+    return _first_sentences(" ".join(rest)), " ".join(rest).strip()
+
+
+def _first_sentences(text: str, limit: int = 240) -> str:
+    """Whole sentences from the start, up to `limit` characters (at least one)."""
+    import re
+
+    out = ""
+    for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+        if out and len(out) + 1 + len(sentence) > limit:
+            break
+        out = f"{out} {sentence}".strip()
+    return out
 
 
 def _run_claude(worktree: Path, prompt: str, model: str, slug: str | None) -> tuple[str, str]:

@@ -95,6 +95,8 @@ class WorkItem(BaseModel):
     # The agent's final "what I changed" reply (agent_log also has its narration while it
     # worked). The commit message's 🔧 line uses it.
     agent_summary: str = ""
+    # What the agent wasn't sure about or couldn't check: shown on the Fix page, not committed.
+    agent_notes: str = ""
     instruction: str = ""
     prompt: str | None = None  # your edited agent prompt; None means the generated default
     # The prompt the current patch was drafted from; None when there's no agent patch (or

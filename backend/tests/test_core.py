@@ -639,3 +639,16 @@ def test_threads_near_each_other_share_a_work_item():
              WorkItem(id=3, title="C", thread_ids=["T2"]), WorkItem(id=4, title="D", thread_ids=["T4"])]
     merged = merge_overlapping(pr, items)
     assert [(w.id, w.title, w.thread_ids) for w in merged] == [(1, "A", ["T1", "T2"]), (2, "B", ["T3"]), (3, "D", ["T4"])]
+
+
+def test_agent_reply_splits_into_commit_line_and_notes():
+    from reviewr.agent import split_reply
+
+    assert split_reply("CHANGE: Clear the selection only after the update succeeds.\nNOTES: I couldn't run tests.") == (
+        "Clear the selection only after the update succeeds.", "I couldn't run tests.")
+    assert split_reply("**CHANGE:** Disable bulk actions while a run is pending.") == (
+        "Disable bulk actions while a run is pending.", "")
+    # No CHANGE line: whole sentences only, never cut mid-sentence.
+    long = "I fixed the bulk bug in Plan.tsx. " + "It now updates the page after each change. " * 8
+    change, notes = split_reply(long)
+    assert change.endswith(".") and len(change) <= 240 and notes == long.strip()

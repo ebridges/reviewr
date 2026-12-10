@@ -78,6 +78,8 @@ export interface WorkItem {
   agent_log: string;
   /** The agent's final "what I changed" reply; agent_log also has its narration while working. */
   agent_summary?: string;
+  /** What the agent wasn't sure about or couldn't check: shown on Fix, never committed. */
+  agent_notes?: string;
   instruction: string;
   prompt: string | null;
   /** The prompt the current patch was drafted from; null without a patch, or for older items. */

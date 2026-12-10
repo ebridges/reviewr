@@ -16,7 +16,7 @@ import {
 } from "../components/Icons";
 import { Avatar, ClaudeNote, Hint, MiniStep, PathChip, StatusDots, itemProgress, threadLine } from "../components/Visual";
 import { wrongBranch } from "../components/useWorkspace";
-import { plainText, plural, prHref, threadTitle, useAIName, useEditor, usePathPrefix } from "../lib";
+import { plainText, plural, prHref, storageGet, storageSet, threadTitle, useAIName, useEditor, usePathPrefix } from "../lib";
 import { EditConflicts, EditsConflictPrompt } from "../components/EditConflicts";
 
 type StepState = "done" | "now" | "todo";
@@ -113,13 +113,13 @@ const threadsOf = (pr: PullRequest, item: WorkItem) =>
  *  before names: that would notify them from the commit. */
 function commitMessage(pr: PullRequest, state: ReviewState, item: WorkItem): string {
   const threads = threadsOf(pr, item);
-  // What changed: the agent's final summary, or for several threads their titles (one
-  // thread's title would only repeat the item's). Never the agent's narration while it
-  // worked ("Now I'll check for tests"), which is what the log starts with. Drafts from
-  // before agent_summary existed: the log's last paragraph, where the summary is.
-  const final = item.agent_summary?.trim() || item.agent_log.trim().split(/\n\s*\n/).pop() || "";
+  // What changed: the agent's CHANGE line (one imperative sentence; its notes stay on the
+  // Fix page), or for several threads their titles (one thread's title would only repeat
+  // the item's). Drafts from before the CHANGE line: the first whole sentences of the log's
+  // last paragraph, never cut mid-sentence.
+  const final = item.agent_summary?.trim() || firstSentences(plainText(item.agent_log.trim().split(/\n\s*\n/).pop() ?? ""));
   const summary = final
-    ? plainText(final).replace(/\s+/g, " ").slice(0, 300)
+    ? plainText(final).replace(/\s+/g, " ")
     : threads.length > 1 ? [...new Set(threads.map((t) => threadTitle(t, state)))].filter((x) => x !== item.title).join("; ") : "";
   const byReviewer = new Map<string, string[]>();
   for (const t of threads) {
@@ -130,6 +130,27 @@ function commitMessage(pr: PullRequest, state: ReviewState, item: WorkItem): str
   if (summary) parts.push(`🔧 ${summary}`);
   for (const [who, urls] of byReviewer) parts.push(`💬 Addresses review by ${who}:\n${urls.join("\n")}`);
   return parts.join("\n\n");
+}
+
+/** Whole sentences from the start of `text`, up to about `limit` characters. */
+function firstSentences(text: string, limit = 240): string {
+  let out = "";
+  for (const s of text.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/)) {
+    if (out && out.length + 1 + s.length > limit) break;
+    out = out ? `${out} ${s}` : s;
+  }
+  return out;
+}
+
+/** "Use this patch", remembered per item and per patch: it survives a reload, and a
+ *  redraft (a different patch) clears it. */
+function useUsedPatch(pr: PullRequest, item: WorkItem): [boolean, (v: boolean) => void] {
+  const key = `reviewr:used:${pr.ref.owner}/${pr.ref.repo}#${pr.ref.number}:${item.id}`;
+  const sig = `${item.patch.length}:${item.patch.slice(0, 200)}:${item.patch.slice(-200)}`;
+  const [used, setState] = useState(() => storageGet(key) === sig && !!item.patch.trim());
+  useEffect(() => { setState(storageGet(key) === sig && !!item.patch.trim()); }, [key, sig]); // eslint-disable-line react-hooks/exhaustive-deps
+  const set = (v: boolean) => { setState(v); if (v) storageSet(key, sig); else storageSet(key, ""); };
+  return [used, set];
 }
 
 function useWork(ctx: PRContext) {
@@ -163,7 +184,7 @@ function ItemView({ ctx, item }: { ctx: PRContext; item: WorkItem }) {
   const isPicked = (f: string) => picked[f] ?? itemFiles.has(f);
   const chosen = changedFiles.filter(isPicked);
 
-  const [used, setUsed] = useState(false);
+  const [used, setUsed] = useUsedPatch(pr, item);
   const allAddressed = item.thread_ids.length > 0 && item.thread_ids.every((id) => item.checks[id]?.addressed);
   const failing = item.check_report?.runs.filter((r) => r.status === "failed" || r.status === "error").length ?? 0;
   const checked = allAddressed && failing === 0;
@@ -264,7 +285,7 @@ function ItemView({ ctx, item }: { ctx: PRContext; item: WorkItem }) {
             onChecked={() => qc.invalidateQueries({ queryKey: ["workdiff", pr.ref.number] })} />
           <CommitSection ctx={ctx} item={item} threads={threads} n={agent ? 5 : 4} state={stepState("Commit")} prefix={prefix}
             ready={agent ? used && !!item.patch.trim() : chosen.length > 0}
-            waiting={agent ? "Available once you use the patch" : "Available once you’ve saved a change"}
+            waiting={agent ? "Choose “Use this patch” in step 3 first" : "Save a change in your editor first"}
             files={agent ? undefined : { changed: changedFiles, isPicked, itemFiles, pick: (f, on) => setPicked({ ...picked, [f]: on }) }}
             chosen={chosen} />
         </>
@@ -466,6 +487,9 @@ function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }
         {item.status === "ready" && !item.patch.trim() && <NoChangeCard ctx={ctx} item={item} />}
         {item.status === "ready" && item.patch.trim() !== "" && (
           <>
+            {item.agent_notes?.trim() && (
+              <ClaudeNote title="The agent's notes">{item.agent_notes}</ClaudeNote>
+            )}
             {item.agent_log && (
               <details className="small">
                 <summary>What the agent says it did</summary>
