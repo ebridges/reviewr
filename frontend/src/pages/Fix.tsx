@@ -327,7 +327,7 @@ function ItemView({ ctx, item }: { ctx: PRContext; item: WorkItem }) {
       {!committed && (
         <>
           <CheckIt ctx={ctx} item={item} n={agent ? 4 : 3} state={stepState("Check it")} hasChanges={agent ? !!item.patch.trim() : changedFiles.length > 0}
-            onChecked={() => qc.invalidateQueries({ queryKey: ["workdiff", pr.ref.number] })} />
+            onChecked={() => qc.invalidateQueries({ queryKey: ["workdiff", pr.ref.number] })} onRedrafted={() => setUsed(false)} />
           <CommitSection ctx={ctx} item={item} threads={threads} n={agent ? 5 : 4} state={stepState("Commit")} prefix={prefix}
             ready={agent ? used && !!item.patch.trim() : chosen.length > 0}
             waiting={agent ? "Choose “Use this patch” in step 3 first" : "Save a change in your editor first"}
@@ -567,8 +567,8 @@ function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }
 }
 
 /** Does it answer the thread, and do the tests pass. */
-function CheckIt({ ctx, item, n, state, hasChanges, onChecked }: {
-  ctx: PRContext; item: WorkItem; n: number; state: StepState; hasChanges: boolean; onChecked: () => void;
+function CheckIt({ ctx, item, n, state, hasChanges, onChecked, onRedrafted }: {
+  ctx: PRContext; item: WorkItem; n: number; state: StepState; hasChanges: boolean; onChecked: () => void; onRedrafted: () => void;
 }) {
   const { pr, state: review } = ctx.data!;
   const aiName = useAIName();
@@ -587,7 +587,7 @@ function CheckIt({ ctx, item, n, state, hasChanges, onChecked }: {
       await api.patchItem(pr.ref, item.id, { prompt: next });
       return api.draft(pr.ref, item.id);
     },
-    onSuccess: ctx.setState,
+    onSuccess: (st) => { ctx.setState(st); onRedrafted(); },
   });
   const applyFix = useMutation({ mutationFn: () => api.ownFixApply(pr.ref, item.id), onSuccess: (st) => { ctx.setState(st); onChecked(); } });
   const discardFix = useMutation({ mutationFn: () => api.ownFixDiscard(pr.ref, item.id), onSuccess: ctx.setState });
