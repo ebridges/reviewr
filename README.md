@@ -38,9 +38,18 @@ A PR moves through five steps: Overview, Triage, Plan, Fix and Respond.
    commit it into your checkout. Your uncommitted edits are kept, and if they would
    conflict with the patch you're asked first.
 5. **Respond.** Read the summary comment and every drafted reply. Submit pushes the
-   commits, posts the replies as one review, resolves the fixed and already-done threads, and asks the
-   reviewers who requested changes to review again. A confirmation lists everything
-   it will post.
+   commits, posts the replies as one review, resolves the fixed and already-done
+   threads, and asks the reviewers who requested changes to review again. A
+   confirmation lists everything it will post.
+
+Triage on a demo PR with 40 threads (38 seconds, the AI wait cut):
+
+[![Triage demo](docs/media/triage.gif)](docs/media/triage.mp4)
+
+Plan and Fix on the same PR: 31 threads become 9 work items, and one is checked and
+committed (52 seconds, waits cut):
+
+[![Plan and Fix demo](docs/media/plan-and-fix.gif)](docs/media/plan-and-fix.mp4)
 
 Two other workflows use the same steps:
 
