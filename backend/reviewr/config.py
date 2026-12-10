@@ -20,9 +20,9 @@ import threading
 import tomllib
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_serializer
+from pydantic import BaseModel, Field, StringConstraints, field_serializer
 
 log = logging.getLogger(__name__)
 
@@ -135,8 +135,8 @@ class RepoConfig(BaseModel):
 
 
 class JiraConfig(BaseModel):
-    base_url: str  # e.g. https://yourcompany.atlassian.net
-    project: str  # project key, e.g. MOS
+    base_url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]  # e.g. https://yourcompany.atlassian.net
+    project: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]  # project key, e.g. MOS
     issue_type: str = "Task"
     email: str | None = None  # the API token is in the Keychain
 

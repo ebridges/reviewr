@@ -127,6 +127,16 @@ def test_save_rejects_invalid_settings():
     save_config(Config())
 
 
+def test_jira_needs_a_site_and_project():
+    from reviewr.config import JiraConfig
+
+    for bad in ({"base_url": "", "project": "MOS"}, {"base_url": "https://x.atlassian.net", "project": "  "}):
+        with pytest.raises(ValueError):
+            JiraConfig(**bad)
+    with pytest.raises(ValueError):
+        Config.model_validate({"jira": {"base_url": "", "project": ""}})
+
+
 # The agent loop, with a stand-in for the Anthropic client
 
 class _Block:

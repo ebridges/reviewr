@@ -91,6 +91,8 @@ export function Settings() {
   };
   const onSaved = (r: SettingsData) => { onSecretSaved(r); setDraft(structuredClone(r.config)); setBase(r.config); };
   const save = useMutation({ mutationFn: () => api.saveConfig(toSave()), onSuccess: onSaved });
+  // The backend rejects a Jira setup without a site or project, so don't offer to save one.
+  const invalid = draft?.jira && (!draft.jira.base_url.trim() || !draft.jira.project.trim()) ? "Jira needs a site and a project key." : null;
   const chooseAI = useMutation({ mutationFn: api.setAI, onSuccess: (r) => { qc.setQueryData(["ai"], r); qc.invalidateQueries({ queryKey: ["settings"] }); } });
   const chooseEditor = useMutation({
     mutationFn: api.setEditor,
@@ -350,9 +352,9 @@ export function Settings() {
 
       {(dirty || save.error) && (
         <div className="save-bar">
-          {save.error ? <span className="error small grow">{(save.error as Error).message}</span> : <span className="small grow">You have unsaved changes.</span>}
+          {save.error ? <span className="error small grow">{(save.error as Error).message}</span> : invalid ? <span className="error small grow">{invalid}</span> : <span className="small grow">You have unsaved changes.</span>}
           <button className="btn" onClick={() => { setDraft(structuredClone(d.config)); setBase(d.config); }} disabled={save.isPending}>Discard</button>
-          <button className="btn primary" onClick={() => save.mutate()} disabled={save.isPending}>{save.isPending ? "Saving…" : "Save changes"}</button>
+          <button className="btn primary" onClick={() => save.mutate()} disabled={save.isPending || !!invalid}>{save.isPending ? "Saving…" : "Save changes"}</button>
         </div>
       )}
     </main>
