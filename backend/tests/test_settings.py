@@ -194,7 +194,7 @@ def test_agent_loop_runs_tools_and_returns_errors_to_claude(tmp_path: Path, monk
 
 def test_paths_are_saved_relative_to_home_and_workspace(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    assert Config().workspace_dir == tmp_path / "projects"
+    assert Config().workspace_dir == tmp_path / "Projects"
     cfg = Config(workspace_dir="${HOME}/code", data_dir="$HOME/.data",
                  repos={"o/r": RepoConfig(path="${WORKSPACE}/o/r"), "x/y": RepoConfig(path="/srv/x/y")})
     assert cfg.workspace_dir == tmp_path / "code" and cfg.data_dir == tmp_path / ".data"

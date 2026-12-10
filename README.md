@@ -102,7 +102,7 @@ setup instead of the Overview. Setup runs these steps, and runs the ones that do
 depend on each other at the same time:
 
 1. **Clone.** Find a clone of the repo in the workspace folder (by its GitHub remote,
-   whatever the folder is called), or clone it to `${HOME}/projects/<owner>/<repo>` with
+   whatever the folder is called), or clone it to `${HOME}/Projects/<owner>/<repo>` with
    `gh repo clone`. Change the folder in Settings → Locations.
 2. **Fetch and check out.** Fetch the PR's base branch and head commit, and use your
    checkout of the PR branch, or create a worktree for it. Your own checkout is never

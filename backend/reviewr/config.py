@@ -166,7 +166,7 @@ class Config(BaseModel):
     # never interpreted by a shell. Placeholders: {root} (worktree folder), {path} (absolute), {line}.
     editors: dict[str, list[str]] = Field(default_factory=lambda: dict(DEFAULT_EDITORS))
     # Where workspace setup clones repos: <workspace_dir>/<owner>/<repo>.
-    workspace_dir: Path = Path("${HOME}/projects")
+    workspace_dir: Path = Path("${HOME}/Projects")
     repos: dict[str, RepoConfig] = Field(default_factory=dict)
     llm: LLMConfig = Field(default_factory=LLMConfig)
     ai: AIConfig = Field(default_factory=AIConfig)
