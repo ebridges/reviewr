@@ -466,10 +466,9 @@ function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }
   const [text, setText] = useState<string | null>(null);
   const saved = promptQ.data?.prompt ?? "";
   const brief = text ?? saved;
-  // Compared with the prompt the current patch was drafted from, when the backend recorded
-  // it; otherwise (no draft yet, or an older item) with the saved prompt.
-  const edited = !!promptQ.data && brief !== (item.drafted_prompt ?? saved);
+  // You typed changes that aren't saved yet.
   const unsaved = text !== null && text !== saved;
+  const edited = !!promptQ.data && unsaved;
   const draft = useMutation({
     mutationFn: async () => {
       const d = promptQ.data;
@@ -485,17 +484,22 @@ function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }
   const files = [...new Set(threads.map((t) => t.path.split("/").pop()))];
   const patchFiles = (item.patch.match(/^diff --git/gm) ?? []).length;
   const drafting = item.status === "drafting";
-  const hasPatch = item.status === "ready" || item.status === "failed";
+  const hasPatch = item.status === "ready" && !!item.patch.trim();
+  // The saved brief moved on since the patch was drafted (new comments, an edited note),
+  // when the backend recorded what the patch was drafted from.
+  const outdated = hasPatch && !!promptQ.data && item.drafted_prompt != null && saved !== item.drafted_prompt;
   const sync = drafting
     ? { cls: "busy", icon: <Spinner size={12} label="Agent drafting" />, text: item.checks_running ? "Agent finished · running checks" : "Agent drafting · this page updates by itself" }
     : edited
       ? { cls: "edited", icon: <PencilIcon />, text: hasPatch ? "Edited · patch below is from the old brief" : "Edited · saved when you draft" }
-      : item.status === "ready"
-        ? { cls: "ok", icon: <CheckIcon />, text: "Patch below matches this brief" }
-        : item.status === "failed"
-          ? { cls: "bad", icon: <AlertCircleIcon size={14} />, text: `Draft failed: ${item.error ?? "unknown error"}` }
-          : { cls: "", icon: <CircleIcon />, text: "Not drafted yet" };
-  const primary = edited || item.status === "pending" || item.status === "failed";
+      : outdated
+        ? { cls: "edited", icon: <AlertCircleIcon size={14} />, text: "Brief updated since this patch · redraft to use it" }
+        : item.status === "ready"
+          ? { cls: "ok", icon: <CheckIcon />, text: "Patch below matches this brief" }
+          : item.status === "failed"
+            ? { cls: "bad", icon: <AlertCircleIcon size={14} />, text: `Draft failed: ${item.error ?? "unknown error"}` }
+            : { cls: "", icon: <CircleIcon />, text: "Not drafted yet" };
+  const primary = edited || outdated || item.status === "pending" || item.status === "failed";
 
   return (
     <>
@@ -515,7 +519,7 @@ function AgentSteps({ ctx, item, threads, used, setUsed, stepState, onAdjusted }
           <div className="brief-bar">
             <span className={`brief-sync ${sync.cls}`} role="status">{sync.icon}{sync.text}</span>
             <span className="row-wrap tight-6">
-              {edited && <button className="link small" onClick={() => setText(item.drafted_prompt ?? null)}>Undo edits</button>}
+              {edited && <button className="link small" onClick={() => setText(null)}>Undo edits</button>}
               <button className={`btn sm ${primary ? "primary" : ""}`} onClick={() => draft.mutate()}
                 disabled={drafting || draft.isPending || !promptQ.data || !brief.trim()}>
                 <SparkleIcon />{draft.isPending ? "Starting…" : item.status === "pending" ? "Draft with agent" : "Redraft"}
