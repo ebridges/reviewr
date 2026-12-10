@@ -200,15 +200,16 @@ FETCH_RETRY_S = 60
 _fetch_failed: dict[tuple[str, str], tuple[float, str]] = {}
 
 
-def _fetch(repo: Path, ref: str, force: bool = False, max_age: float = FETCH_INTERVAL_S) -> str | None:
+def _fetch(repo: Path, ref: str, force: bool = False, max_age: float = FETCH_INTERVAL_S, retry: bool = False) -> str | None:
     """Fetch a branch from origin unless it was fetched in the last `max_age` seconds
     (`force`: always). Returns an error message instead of raising: callers carry on
     with the last fetched copy. Gives up after FETCH_TIMEOUT_S, and after a failure
-    doesn't try again for FETCH_RETRY_S, so an unreachable GitHub doesn't stall every page."""
+    doesn't try again for FETCH_RETRY_S, so an unreachable GitHub doesn't stall every page
+    (`retry`: try again anyway, for when the user asked to)."""
     key = (str(repo), ref)
     if not force and time.time() - _last_fetch.get(key, 0) < max_age:
         return None
-    if (failed := _fetch_failed.get(key)) and time.time() - failed[0] < FETCH_RETRY_S:
+    if not retry and (failed := _fetch_failed.get(key)) and time.time() - failed[0] < FETCH_RETRY_S:
         return failed[1]
     try:
         proc = subprocess.run(["git", "-C", str(repo), "fetch", "--quiet", "origin", ref], capture_output=True,

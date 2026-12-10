@@ -220,9 +220,9 @@ def post_trace_fetch(owner: str, repo: str, number: int, thread_id: str) -> Stal
     if not t.original_commit:
         raise HTTPException(409, "GitHub didn't say which commit this comment was written on.")
     if not git.has_commit(path, t.original_commit):
-        error = merge._fetch(path, t.original_commit, force=True)
+        error = merge._fetch(path, t.original_commit, force=True, retry=True)
         if error and not git.has_commit(path, t.original_commit):
-            merge._fetch(path, f"refs/pull/{number}/head", force=True)
+            merge._fetch(path, f"refs/pull/{number}/head", force=True, retry=True)
         if not git.has_commit(path, t.original_commit):
             raise HTTPException(502, f"Couldn't fetch {t.original_commit[:7]} from GitHub: {error or 'not found'}")
     return git.trace_stale(path, t.path, t.original_commit, t.original_line, pr.head_oid)

@@ -471,6 +471,18 @@ def test_trace_fetches_the_commit_a_stale_comment_was_on(setup):
     assert g.has_commit(clone, old)
 
 
+def test_fetch_retry_ignores_a_remembered_failure(setup):
+    """A failed fetch isn't tried again for a while, unless the user asked to retry."""
+    _cfg, _pr, clone = setup
+    merge._fetch_failed[(str(clone), "feature")] = (time.time(), "earlier failure")
+    try:
+        assert merge._fetch(clone, "feature", force=True) == "earlier failure"
+        assert merge._fetch(clone, "feature", force=True, retry=True) is None
+        assert (str(clone), "feature") not in merge._fetch_failed
+    finally:
+        merge._fetch_failed.pop((str(clone), "feature"), None)
+
+
 def test_adjust_takes_the_agents_patch_into_your_checkout(setup, tmp_path):
     """Fix page, "Adjust in editor": the patch becomes your uncommitted edits, and the item yours."""
     from reviewr import fixwork
