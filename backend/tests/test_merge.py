@@ -502,8 +502,14 @@ def test_adjust_takes_the_agents_patch_into_your_checkout(setup, tmp_path):
     with pytest.raises(fixwork.CantUnadjust):
         fixwork.unadjust_patch(st, cfg, pr, 1)
     assert st.get_state(pr.ref).item(1).mode == "me" and (clone / "same.py").read_text() == "a = 4\n"
-    fixwork.unadjust_patch(st, cfg, pr, 1, keep_files=True)
-    assert st.get_state(pr.ref).item(1).mode == "agent" and (clone / "same.py").read_text() == "a = 4\n"
+    # Drop your changes instead: the file is back as committed, the item the agent's again.
+    fixwork.unadjust_patch(st, cfg, pr, 1, discard_edits=True)
+    assert st.get_state(pr.ref).item(1).mode == "agent" and (clone / "same.py").read_text() == "a = 2\n"
+    # And committing the agent's patch over edits you don't want: drop them first.
+    (clone / "same.py").write_text("a = 9\n")
+    fixwork.accept_patch(st, cfg, pr, 1, "Set a to 3", discard_edits=True)
+    assert (clone / "same.py").read_text() == "a = 3\n" and st.get_state(pr.ref).item(1).status == "committed"
+    assert sh(clone, "status", "--porcelain").strip() == ""
 
 
 def test_draft_records_its_prompt_and_clearing_the_patch_clears_it(setup, monkeypatch, tmp_path):

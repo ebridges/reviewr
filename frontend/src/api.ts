@@ -452,13 +452,14 @@ export const api = {
   itemAlreadyDone: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/already-done`, send("POST")),
   draftAll: (r: PRRef) => call<ReviewState>(`${base(r)}/plan/draft-all`, send("POST")),
   draft: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/draft`, send("POST")),
-  accept: (r: PRRef, id: number, message: string, allowConflicts = false) =>
-    call<ReviewState>(`${base(r)}/plan/${id}/accept`, send("POST", { message, allow_conflicts: allowConflicts })),
+  /** `discardEdits`: drop your uncommitted edits to the patch's files first (you chose the agent's version). */
+  accept: (r: PRRef, id: number, message: string, allowConflicts = false, discardEdits = false) =>
+    call<ReviewState>(`${base(r)}/plan/${id}/accept`, send("POST", { message, allow_conflicts: allowConflicts, discard_edits: discardEdits })),
   /** Writes the agent's patch into your checkout as uncommitted edits; the item becomes yours. */
   adjust: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/adjust`, send("POST")),
   /** Undo "Adjust in editor"; 409 code "cant_unadjust" if you've edited those lines since. */
-  unadjust: (r: PRRef, id: number, keepFiles = false) =>
-    call<ReviewState>(`${base(r)}/plan/${id}/unadjust`, send("POST", { keep_files: keepFiles })),
+  unadjust: (r: PRRef, id: number, opts: { keepFiles?: boolean; discardEdits?: boolean } = {}) =>
+    call<ReviewState>(`${base(r)}/plan/${id}/unadjust`, send("POST", { keep_files: !!opts.keepFiles, discard_edits: !!opts.discardEdits })),
   runChecks: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/checks`, send("POST")),
   createIssue: (r: PRRef, tracker: IssueTrackerId, threadIds?: string[]) =>
     call<ReviewState>(`${base(r)}/issue`, send("POST", { tracker, thread_ids: threadIds ?? null })),

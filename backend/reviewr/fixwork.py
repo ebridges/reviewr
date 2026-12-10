@@ -271,9 +271,13 @@ def _draft_job(store: Store, cfg: Config, pr: PullRequest, item_id: int, work: P
 
 
 def accept_patch(store: Store, cfg: Config, pr: PullRequest, item_id: int, message: str,
-                 allow_conflicts: bool = False) -> ReviewState:
+                 allow_conflicts: bool = False, discard_edits: bool = False) -> ReviewState:
+    """Commit the agent's patch. `discard_edits` first drops your uncommitted edits to
+    the files it changes (you chose the agent's version over them)."""
     work = work_worktree(cfg, pr)
     item = store.get_state(pr.ref).item(item_id)
+    if discard_edits and item.patch.strip():
+        git.discard_edits(work, git.patch_paths(item.patch))
     if item.status == "ready" and not item.patch.strip():
         raise ValueError(
             "The agent made no changes for this item, so there's nothing to commit. If the code already does what the "
@@ -321,18 +325,22 @@ class CantUnadjust(ValueError):
     """The patch can't be taken back out of your checkout: you've edited those lines since."""
 
 
-def unadjust_patch(store: Store, cfg: Config, pr: PullRequest, item_id: int, keep_files: bool = False) -> ReviewState:
+def unadjust_patch(store: Store, cfg: Config, pr: PullRequest, item_id: int, keep_files: bool = False,
+                   discard_edits: bool = False) -> ReviewState:
     """Undo "Adjust in editor": the item goes back to the agent's patch. Unless
     `keep_files`, the patch is taken back out of your checkout first; if you've edited
-    those lines since, nothing changes and CantUnadjust says so."""
+    those lines since, nothing changes and CantUnadjust says so. `discard_edits` drops
+    your edits to the patch's files instead (back to HEAD), whatever they are."""
     item = store.get_state(pr.ref).item(item_id)
     draft = item.adjusted_from
     if item.mode != "me" or draft is None or item.status == "committed":
         raise ValueError("There's no agent patch to go back to.")
-    if not keep_files and not git.unapply_from_worktree(work_worktree(cfg, pr), draft.patch):
+    if discard_edits:
+        git.discard_edits(work_worktree(cfg, pr), git.patch_paths(draft.patch))
+    elif not keep_files and not git.unapply_from_worktree(work_worktree(cfg, pr), draft.patch):
         raise CantUnadjust(
             "You've changed those lines since, so the agent's patch can't be taken back out without "
-            "losing your edits. Go back and keep the files as they are, or undo your edits first."
+            "losing your edits. Keep your changes, or drop them and use the agent's patch."
         )
 
     def back(s: ReviewState) -> None:

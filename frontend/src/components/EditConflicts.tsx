@@ -16,10 +16,12 @@ export function EditConflicts({ files }: { files: string[] | undefined }) {
 
 /** Shown before committing a fix whose files you're also editing, when your edits
  *  wouldn't merge back cleanly. Nothing has changed yet; you choose whether to go ahead. */
-export function EditsConflictPrompt({ conflict, onProceed, onCancel, busy }: {
+export function EditsConflictPrompt({ conflict, onProceed, onCancel, onDiscard, busy }: {
   conflict: EditsConflict;
   onProceed: () => void;
   onCancel: () => void;
+  /** Drop your edits to these files and commit the fix as it is (offered where that's possible). */
+  onDiscard?: () => void;
   busy: boolean;
 }) {
   const files = Object.entries(conflict.files);
@@ -49,6 +51,12 @@ export function EditsConflictPrompt({ conflict, onProceed, onCancel, busy }: {
         <button className="btn primary sm" onClick={onProceed} disabled={busy}>
           {busy ? "Committing…" : `Commit the fix anyway (conflict markers in ${files.length} file${files.length === 1 ? "" : "s"})`}
         </button>
+        {onDiscard && (
+          <button className="btn sm" disabled={busy}
+            onClick={() => { if (confirm(`Drop your uncommitted edits to ${files.map(([f]) => f).join(", ")} and commit the fix as drafted? Your edits can't be recovered.`)) onDiscard(); }}>
+            Drop my edits, use the fix
+          </button>
+        )}
         <button className="btn sm" onClick={onCancel} disabled={busy}>Not now, I'll commit or stash first</button>
       </div>
     </div>

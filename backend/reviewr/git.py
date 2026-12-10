@@ -543,6 +543,18 @@ def apply_to_worktree(worktree: Path, patch: str) -> None:
     _git(worktree, "apply", f.name)
 
 
+def discard_edits(worktree: Path, paths: list[str]) -> None:
+    """Put these files back as they are in HEAD, dropping uncommitted edits (staged or
+    not). A file HEAD doesn't have (one a patch created) is removed. Other files are left
+    alone."""
+    for p in paths:
+        if _git(worktree, "cat-file", "-e", f"HEAD:{p}", check=False).returncode == 0:
+            _git(worktree, "checkout", "HEAD", "--", p)
+        else:
+            _git(worktree, "rm", "--cached", "--quiet", "--ignore-unmatch", "--", p, check=False)
+            (worktree / p).unlink(missing_ok=True)
+
+
 def unapply_from_worktree(worktree: Path, patch: str) -> bool:
     """Take a patch back out of the working tree. False, changing nothing, if the files
     have changed since it was applied so that it no longer reverses cleanly."""

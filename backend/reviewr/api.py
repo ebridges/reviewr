@@ -440,6 +440,7 @@ class CommitRequest(BaseModel):
     message: str
     paths: list[str] | None = None  # your own items: the files to include
     allow_conflicts: bool = False  # commit even if your edits would conflict with it
+    discard_edits: bool = False  # drop your uncommitted edits to the patch's files first
 
 
 def _edits_conflict(e: git.EditsWouldConflict) -> HTTPException:
@@ -452,7 +453,8 @@ def post_accept(owner: str, repo: str, number: int, item_id: int, req: CommitReq
     ref = _ref(owner, repo, number)
     _need_clone(ref)
     try:
-        return fixwork.accept_patch(store(), load_config(), _load_pr(ref), item_id, req.message, req.allow_conflicts)
+        return fixwork.accept_patch(store(), load_config(), _load_pr(ref), item_id, req.message, req.allow_conflicts,
+                                    req.discard_edits)
     except git.EditsWouldConflict as e:
         raise _edits_conflict(e) from e
     except (ValueError, git.GitError) as e:
@@ -461,6 +463,7 @@ def post_accept(owner: str, repo: str, number: int, item_id: int, req: CommitReq
 
 class UnadjustRequest(BaseModel):
     keep_files: bool = False
+    discard_edits: bool = False  # drop your edits to the patch's files (back to HEAD)
 
 
 @app.post(PR + "/plan/{item_id}/unadjust")
@@ -470,7 +473,7 @@ def post_unadjust(owner: str, repo: str, number: int, item_id: int, req: Unadjus
     ref = _ref(owner, repo, number)
     _need_clone(ref)
     try:
-        return fixwork.unadjust_patch(store(), load_config(), _load_pr(ref), item_id, req.keep_files)
+        return fixwork.unadjust_patch(store(), load_config(), _load_pr(ref), item_id, req.keep_files, req.discard_edits)
     except fixwork.CantUnadjust as e:
         raise HTTPException(409, {"code": "cant_unadjust", "message": str(e)}) from e
     except (ValueError, git.GitError) as e:
@@ -1138,6 +1141,7 @@ def post_ci_fix(owner: str, repo: str, number: int, failure_id: str) -> CIView:
 
 class ApplyRequest(BaseModel):
     allow_conflicts: bool = False  # commit even if your edits would conflict with it
+    discard_edits: bool = False  # drop your uncommitted edits to the patch's files first
 
 
 @app.post(PR + "/ci/failures/{failure_id}/fix/apply")

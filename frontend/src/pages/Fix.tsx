@@ -160,8 +160,8 @@ function BackToAgent({ ctx, item }: { ctx: PRContext; item: WorkItem }) {
   const { pr } = ctx.data!;
   const [blocked, setBlocked] = useState<string>();
   const back = useMutation({
-    mutationFn: (keepFiles: boolean) =>
-      item.adjusted_from ? api.unadjust(pr.ref, item.id, keepFiles) : api.patchItem(pr.ref, item.id, { mode: "agent" }),
+    mutationFn: (discardEdits: boolean) =>
+      item.adjusted_from ? api.unadjust(pr.ref, item.id, { discardEdits }) : api.patchItem(pr.ref, item.id, { mode: "agent" }),
     onSuccess: (st) => { setBlocked(undefined); ctx.setState(st); },
     onError: (e) => {
       const d = e instanceof ApiError ? (e.detail as { code?: string; message?: string } | null) : null;
@@ -169,6 +169,7 @@ function BackToAgent({ ctx, item }: { ctx: PRContext; item: WorkItem }) {
     },
   });
   const label = item.adjusted_from ? "Back to the agent’s patch" : "Hand back to the agent";
+  const files = [...new Set([...(item.adjusted_from?.patch ?? "").matchAll(/^diff --git a\/.+? b\/(.+)$/gm)].map((m) => m[1]))];
   const ask = item.adjusted_from
     ? "Take the agent’s patch back out of your checkout and return to it?"
     : "Let the agent draft this item? Anything you saved stays in your checkout.";
@@ -178,10 +179,17 @@ function BackToAgent({ ctx, item }: { ctx: PRContext; item: WorkItem }) {
         onClick={() => { if (confirm(ask)) back.mutate(false); }}>
         <ArrowLeftIcon size={13} />{back.isPending ? "Going back…" : label}
       </button>
+      {/* You've edited the patch's lines since: your changes, or the agent's draft. */}
       {blocked && (
-        <span className="small warn-text" role="alert">
-          {blocked}{" "}
-          <button type="button" className="link small" onClick={() => back.mutate(true)}>Go back and keep the files as they are</button>
+        <span className="stack-gap small" role="alert">
+          <span className="warn-text">{blocked}</span>
+          <span className="row-wrap tight">
+            <button type="button" className="btn sm" onClick={() => setBlocked(undefined)}>Keep my changes</button>
+            <button type="button" className="btn sm" disabled={back.isPending}
+              onClick={() => { if (confirm(`Drop your edits to ${files.join(", ")} and go back to the agent’s patch? Your edits can't be recovered.`)) back.mutate(true); }}>
+              Drop my changes, use the agent’s patch
+            </button>
+          </span>
         </span>
       )}
       {back.error && !blocked && <span className="error small">{(back.error as Error).message}</span>}
@@ -692,7 +700,10 @@ function CommitSection({ ctx, item, threads, n, state, prefix, ready, waiting, f
   const qc = useQueryClient();
   // The checkout is now ahead of GitHub: CommittedCard reads that from the work status.
   const committed = (st: ReviewState) => { ctx.setState(st); qc.invalidateQueries({ queryKey: ["work", pr.ref.number] }); };
-  const accept = useMutation({ mutationFn: (allow: boolean) => api.accept(pr.ref, item.id, message, allow), onSuccess: committed });
+  const accept = useMutation({
+    mutationFn: (opt: boolean | "discard") => api.accept(pr.ref, item.id, message, opt === true, opt === "discard"),
+    onSuccess: committed,
+  });
   const commitOwn = useMutation({ mutationFn: () => api.commitOwn(pr.ref, item.id, message, chosen), onSuccess: committed });
   const conflict = editsConflict(accept.error);
   const pending = accept.isPending || commitOwn.isPending;
@@ -733,7 +744,8 @@ function CommitSection({ ctx, item, threads, n, state, prefix, ready, waiting, f
         </button>
         {!ready && <span className="small muted">{waiting}</span>}
       </div>
-      {conflict && <EditsConflictPrompt conflict={conflict} busy={accept.isPending} onProceed={() => accept.mutate(true)} onCancel={() => accept.reset()} />}
+      {conflict && <EditsConflictPrompt conflict={conflict} busy={accept.isPending} onProceed={() => accept.mutate(true)}
+        onDiscard={() => accept.mutate("discard")} onCancel={() => accept.reset()} />}
       {error && <p className="error small">{(error as Error).message}</p>}
       <Hint>
         The commit stays on your machine until <MiniStep label="Respond" icon={<ArrowUpIcon size={12} />} /> pushes it and replies
