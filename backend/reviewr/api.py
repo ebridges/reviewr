@@ -801,6 +801,12 @@ def post_submit(owner: str, repo: str, number: int, req: SubmitRequest) -> dict:
         done = submit.execute(github(), store(), pr, sub, work)
     except (GitHubError, git.GitError) as e:
         raise HTTPException(502, f"Stopped partway: {e}") from e
+    # Refetch now, past the usual refresh interval: the submit just resolved threads and
+    # moved the branch, and every page should show that, not the PR as it was before.
+    try:
+        store().put_pr(fetch_pull_request(github(), ref))
+    except GitHubError:
+        pass  # the review is posted; the next refresh catches up
     return {"done": done}
 
 

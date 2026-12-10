@@ -29,18 +29,20 @@ export function Overview({ ctx }: { ctx: PRContext }) {
 
   // Every open thread lands in exactly one category: stale, Claude's suggested decision,
   // or "not yet suggested" (before asking Claude, or threads added since). Empty ones
-  // are hidden.
+  // are hidden. Stale means "code changed, still undecided": once you've decided a
+  // stale thread it goes back to its decision band.
+  const isStale = (t: Thread) => t.is_outdated && !state.decisions[t.id];
   const all: { key: CategoryKey; threads: Thread[] }[] = [
-    { key: "stale", threads: open.filter((t) => t.is_outdated) },
+    { key: "stale", threads: open.filter(isStale) },
     ...(["fix", "reply", "push_back", "defer", "already_done", "no_action"] as Decision[]).map((d) => ({
-      key: d, threads: open.filter((t) => !t.is_outdated && state.suggestions[t.id]?.decision === d),
+      key: d, threads: open.filter((t) => !isStale(t) && state.suggestions[t.id]?.decision === d),
     })),
-    { key: "none" as const, threads: open.filter((t) => !t.is_outdated && !state.suggestions[t.id]) },
+    { key: "none" as const, threads: open.filter((t) => !isStale(t) && !state.suggestions[t.id]) },
   ];
   const cats = all.filter((c) => c.threads.length > 0);
 
   // Count the same threads the decision bands show: stale threads have their own band.
-  const fresh = open.filter((t) => !t.is_outdated);
+  const fresh = open.filter((t) => !isStale(t));
   const counts = new Map<Decision, number>();
   for (const t of fresh) {
     const d = state.suggestions[t.id]?.decision;
