@@ -81,6 +81,20 @@ class ProposedFix(BaseModel):
     error: str | None = None
 
 
+class AgentDraft(BaseModel):
+    """An agent's draft, kept when you take it into your editor ("Adjust in editor") so
+    you can go back to it."""
+
+    patch: str
+    checks: dict[str, ThreadCheck] = Field(default_factory=dict)
+    agent_log: str = ""
+    agent_summary: str = ""
+    agent_notes: str = ""
+    # Set by "Adjust in editor": the draft that was written into your checkout.
+    adjusted_from: AgentDraft | None = None
+    drafted_prompt: str | None = None
+
+
 class WorkItem(BaseModel):
     id: int
     title: str
@@ -97,6 +111,8 @@ class WorkItem(BaseModel):
     agent_summary: str = ""
     # What the agent wasn't sure about or couldn't check: shown on the Fix page, not committed.
     agent_notes: str = ""
+    # Set by "Adjust in editor": the draft that was written into your checkout.
+    adjusted_from: AgentDraft | None = None
     instruction: str = ""
     prompt: str | None = None  # your edited agent prompt; None means the generated default
     # The prompt the current patch was drafted from; None when there's no agent patch (or

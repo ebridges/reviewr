@@ -459,6 +459,24 @@ def post_accept(owner: str, repo: str, number: int, item_id: int, req: CommitReq
         raise HTTPException(409, str(e)) from e
 
 
+class UnadjustRequest(BaseModel):
+    keep_files: bool = False
+
+
+@app.post(PR + "/plan/{item_id}/unadjust")
+def post_unadjust(owner: str, repo: str, number: int, item_id: int, req: UnadjustRequest) -> ReviewState:
+    """Undo "Adjust in editor": back to the agent's patch, taking it out of your checkout
+    unless `keep_files`. 409 with code "cant_unadjust" if you've edited those lines since."""
+    ref = _ref(owner, repo, number)
+    _need_clone(ref)
+    try:
+        return fixwork.unadjust_patch(store(), load_config(), _load_pr(ref), item_id, req.keep_files)
+    except fixwork.CantUnadjust as e:
+        raise HTTPException(409, {"code": "cant_unadjust", "message": str(e)}) from e
+    except (ValueError, git.GitError) as e:
+        raise HTTPException(409, str(e)) from e
+
+
 @app.post(PR + "/plan/{item_id}/adjust")
 def post_adjust(owner: str, repo: str, number: int, item_id: int) -> ReviewState:
     """Take the agent's patch into your checkout as uncommitted edits; the item becomes yours."""

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import type { PRContext } from "../App";
-import { api, editsConflict, type PullRequest, type ReviewState, type Thread, type WorkItem } from "../api";
+import { ApiError, api, editsConflict, type PullRequest, type ReviewState, type Thread, type WorkItem } from "../api";
 import { ResultCard, useCheckoutDetails } from "../components/ResultCard";
 import { StepDone, nextStep } from "../components/Header";
 import { EditorIcon, editorLabel } from "../components/Brand";
@@ -153,6 +153,42 @@ function useUsedPatch(pr: PullRequest, item: WorkItem): [boolean, (v: boolean) =
   return [used, set];
 }
 
+/** Change your mind about doing an item yourself. After "Adjust in editor": back to the
+ *  agent's patch, taking it out of your checkout (or keeping the files, if you've edited
+ *  them since). Otherwise: hand the item to the agent; what you saved stays put. */
+function BackToAgent({ ctx, item }: { ctx: PRContext; item: WorkItem }) {
+  const { pr } = ctx.data!;
+  const [blocked, setBlocked] = useState<string>();
+  const back = useMutation({
+    mutationFn: (keepFiles: boolean) =>
+      item.adjusted_from ? api.unadjust(pr.ref, item.id, keepFiles) : api.patchItem(pr.ref, item.id, { mode: "agent" }),
+    onSuccess: (st) => { setBlocked(undefined); ctx.setState(st); },
+    onError: (e) => {
+      const d = e instanceof ApiError ? (e.detail as { code?: string; message?: string } | null) : null;
+      if (d?.code === "cant_unadjust") setBlocked(d.message);
+    },
+  });
+  const label = item.adjusted_from ? "Back to the agent’s patch" : "Hand back to the agent";
+  const ask = item.adjusted_from
+    ? "Take the agent’s patch back out of your checkout and return to it?"
+    : "Let the agent draft this item? Anything you saved stays in your checkout.";
+  return (
+    <span className="row-wrap tight">
+      <button type="button" className="link small with-icon" disabled={back.isPending}
+        onClick={() => { if (confirm(ask)) back.mutate(false); }}>
+        <ArrowLeftIcon size={13} />{back.isPending ? "Going back…" : label}
+      </button>
+      {blocked && (
+        <span className="small warn-text" role="alert">
+          {blocked}{" "}
+          <button type="button" className="link small" onClick={() => back.mutate(true)}>Go back and keep the files as they are</button>
+        </span>
+      )}
+      {back.error && !blocked && <span className="error small">{(back.error as Error).message}</span>}
+    </span>
+  );
+}
+
 function useWork(ctx: PRContext) {
   const { pr } = ctx.data!;
   return useQuery({ queryKey: ["work", pr.ref.number], queryFn: () => api.work(pr.ref) });
@@ -214,6 +250,7 @@ function ItemView({ ctx, item }: { ctx: PRContext; item: WorkItem }) {
               {agent ? <SparkleIcon size={13} /> : <PersonIcon />}
               {agent ? (item.status === "ready" || committed ? "Agent drafted this" : "The agent drafts this") : "You’re doing this one"}
             </span>
+            {!agent && !committed && <BackToAgent ctx={ctx} item={item} />}
           </div>
           <h1 className="plan-title">{item.title}</h1>
         </div>

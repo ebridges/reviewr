@@ -543,6 +543,17 @@ def apply_to_worktree(worktree: Path, patch: str) -> None:
     _git(worktree, "apply", f.name)
 
 
+def unapply_from_worktree(worktree: Path, patch: str) -> bool:
+    """Take a patch back out of the working tree. False, changing nothing, if the files
+    have changed since it was applied so that it no longer reverses cleanly."""
+    with tempfile.NamedTemporaryFile("w", suffix=".patch", delete=False) as f:
+        f.write(patch)
+    if _git(worktree, "apply", "-R", "--check", f.name, check=False).returncode != 0:
+        return False
+    _git(worktree, "apply", "-R", f.name)
+    return True
+
+
 def commits_ahead(worktree: Path, base: str) -> int:
     """Commits on HEAD's own line (first parents) that `base` doesn't have. A merge of
     main counts as one commit, not as every commit it brings in from main."""

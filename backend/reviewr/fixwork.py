@@ -27,7 +27,7 @@ from reviewr.checks import CheckReport, CheckRun, run_checks
 from reviewr.config import Config
 from reviewr.llm.check import check_patch
 from reviewr.models import PullRequest
-from reviewr.state import ProposedFix, ReviewState
+from reviewr.state import AgentDraft, ProposedFix, ReviewState
 from reviewr.store import Store
 
 log = logging.getLogger(__name__)
@@ -307,10 +307,41 @@ def adjust_patch(store: Store, cfg: Config, pr: PullRequest, item_id: int) -> Re
 
     def yours(s: ReviewState) -> None:
         it = s.item(item_id)
+        it.adjusted_from = AgentDraft(
+            patch=it.patch, checks=it.checks, agent_log=it.agent_log, agent_summary=it.agent_summary,
+            agent_notes=it.agent_notes, drafted_prompt=it.drafted_prompt,
+        )
         it.mode, it.status, it.patch, it.checks, it.check_report = "me", "pending", "", {}, None
         it.drafted_prompt = None
 
     return store.update_state(pr.ref, yours)
+
+
+class CantUnadjust(ValueError):
+    """The patch can't be taken back out of your checkout: you've edited those lines since."""
+
+
+def unadjust_patch(store: Store, cfg: Config, pr: PullRequest, item_id: int, keep_files: bool = False) -> ReviewState:
+    """Undo "Adjust in editor": the item goes back to the agent's patch. Unless
+    `keep_files`, the patch is taken back out of your checkout first; if you've edited
+    those lines since, nothing changes and CantUnadjust says so."""
+    item = store.get_state(pr.ref).item(item_id)
+    draft = item.adjusted_from
+    if item.mode != "me" or draft is None or item.status == "committed":
+        raise ValueError("There's no agent patch to go back to.")
+    if not keep_files and not git.unapply_from_worktree(work_worktree(cfg, pr), draft.patch):
+        raise CantUnadjust(
+            "You've changed those lines since, so the agent's patch can't be taken back out without "
+            "losing your edits. Go back and keep the files as they are, or undo your edits first."
+        )
+
+    def back(s: ReviewState) -> None:
+        it = s.item(item_id)
+        it.mode, it.status, it.patch, it.checks = "agent", "ready", draft.patch, draft.checks
+        it.agent_log, it.agent_summary, it.agent_notes = draft.agent_log, draft.agent_summary, draft.agent_notes
+        it.drafted_prompt, it.check_report, it.adjusted_from = draft.drafted_prompt, None, None
+
+    return store.update_state(pr.ref, back)
 
 
 def _failed_report(message: str) -> CheckReport:

@@ -80,6 +80,8 @@ export interface WorkItem {
   agent_summary?: string;
   /** What the agent wasn't sure about or couldn't check: shown on Fix, never committed. */
   agent_notes?: string;
+  /** Set by "Adjust in editor": the agent's draft that went into your checkout, to go back to. */
+  adjusted_from?: { patch: string } | null;
   instruction: string;
   prompt: string | null;
   /** The prompt the current patch was drafted from; null without a patch, or for older items. */
@@ -454,6 +456,9 @@ export const api = {
     call<ReviewState>(`${base(r)}/plan/${id}/accept`, send("POST", { message, allow_conflicts: allowConflicts })),
   /** Writes the agent's patch into your checkout as uncommitted edits; the item becomes yours. */
   adjust: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/adjust`, send("POST")),
+  /** Undo "Adjust in editor"; 409 code "cant_unadjust" if you've edited those lines since. */
+  unadjust: (r: PRRef, id: number, keepFiles = false) =>
+    call<ReviewState>(`${base(r)}/plan/${id}/unadjust`, send("POST", { keep_files: keepFiles })),
   runChecks: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/checks`, send("POST")),
   createIssue: (r: PRRef, tracker: IssueTrackerId, threadIds?: string[]) =>
     call<ReviewState>(`${base(r)}/issue`, send("POST", { tracker, thread_ids: threadIds ?? null })),

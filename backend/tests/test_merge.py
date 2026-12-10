@@ -490,6 +490,21 @@ def test_adjust_takes_the_agents_patch_into_your_checkout(setup, tmp_path):
     with pytest.raises(ValueError, match="no agent patch"):
         fixwork.adjust_patch(st, cfg, pr, 1)
 
+    # Changed your mind: back to the agent's patch, taken out of your checkout.
+    fixwork.unadjust_patch(st, cfg, pr, 1)
+    assert (clone / "same.py").read_text() == "a = 2\n"
+    item = st.get_state(pr.ref).item(1)
+    assert (item.mode, item.status, item.patch, item.adjusted_from) == ("agent", "ready", patch, None)
+
+    # Edited since: refused, nothing changes; keeping the files still goes back.
+    fixwork.adjust_patch(st, cfg, pr, 1)
+    (clone / "same.py").write_text("a = 4\n")
+    with pytest.raises(fixwork.CantUnadjust):
+        fixwork.unadjust_patch(st, cfg, pr, 1)
+    assert st.get_state(pr.ref).item(1).mode == "me" and (clone / "same.py").read_text() == "a = 4\n"
+    fixwork.unadjust_patch(st, cfg, pr, 1, keep_files=True)
+    assert st.get_state(pr.ref).item(1).mode == "agent" and (clone / "same.py").read_text() == "a = 4\n"
+
 
 def test_draft_records_its_prompt_and_clearing_the_patch_clears_it(setup, monkeypatch, tmp_path):
     """Fix page: "Patch below matches this brief" compares with the prompt the patch came from."""
