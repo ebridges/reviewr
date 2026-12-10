@@ -25,7 +25,8 @@
     "files": [
       "main.cjs",
       "package.json",
-      "build/icon.png"
+      "build/icon.png",
+      "build/icon-dark.png"
     ],
     "extraResources": [
       {

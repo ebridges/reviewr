@@ -429,3 +429,193 @@ def test_merge_of_main_counts_as_one_commit_to_push(setup):
     merge.commit(cfg, pr, "Merge main")
     assert int(sh(clone, "rev-list", "--count", "origin/feature..HEAD")) == 2  # the merge and main's commit
     assert g.commits_ahead(clone, "origin/feature") == 1
+
+
+def _api_client(cfg, pr):
+    """The HTTP API on `cfg`'s settings, with `pr` cached so nothing calls GitHub."""
+    from fastapi.testclient import TestClient
+
+    from reviewr import api
+    from reviewr.config import save_config
+
+    save_config(cfg)
+    api.store.cache_clear()
+    api.store().put_pr(pr)
+    return TestClient(api.app)
+
+
+def test_trace_fetches_the_commit_a_stale_comment_was_on(setup):
+    """Triage's "Fetch missing commits": the comment's commit isn't in the clone yet."""
+    from reviewr import git as g
+    from reviewr.models import Comment, Thread
+
+    cfg, pr, clone = setup
+    origin = clone.parent / "origin"
+    sh(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+    sh(origin, "checkout", "-qb", "force-pushed-away", "feature")
+    write(origin, {"app.py": "import os\n\ndef greet(name):\n    return 'yo ' + name\n\nX = 1\n"})
+    sh(origin, "commit", "-qam", "old PR head")
+    old = sh(origin, "rev-parse", "HEAD").strip()
+    sh(origin, "checkout", "-q", "main")
+    assert not g.has_commit(clone, old)
+
+    t = Thread(id="T", path="app.py", line=None, original_line=4, is_resolved=False, is_outdated=True, original_commit=old,
+               comments=[Comment(id="c", author="rev", body="why yo?", created_at=datetime.now(UTC), url="u")])
+    client = _api_client(cfg, pr.model_copy(update={"threads": [t]}))
+    assert client.get("/api/prs/o/r/1/threads/T/trace").json()["status"] == "unknown"
+
+    res = client.post("/api/prs/o/r/1/threads/T/trace/fetch")
+    assert res.status_code == 200, res.text
+    trace = res.json()
+    assert trace["status"] == "edited" and "-    return 'yo ' + name" in trace["diff"]
+    assert g.has_commit(clone, old)
+
+
+def test_fetch_retry_ignores_a_remembered_failure(setup):
+    """A failed fetch isn't tried again for a while, unless the user asked to retry."""
+    _cfg, _pr, clone = setup
+    merge._fetch_failed[(str(clone), "feature")] = (time.time(), "earlier failure")
+    try:
+        assert merge._fetch(clone, "feature", force=True) == "earlier failure"
+        assert merge._fetch(clone, "feature", force=True, retry=True) is None
+        assert (str(clone), "feature") not in merge._fetch_failed
+    finally:
+        merge._fetch_failed.pop((str(clone), "feature"), None)
+
+
+def test_adjust_takes_the_agents_patch_into_your_checkout(setup, tmp_path):
+    """Fix page, "Adjust in editor": the patch becomes your uncommitted edits, and the item yours."""
+    from reviewr import fixwork
+    from reviewr.state import WorkItem
+    from reviewr.store import Store
+
+    cfg, pr, clone = setup
+    st = Store(tmp_path / "s.sqlite3")
+    patch = ("diff --git a/same.py b/same.py\n--- a/same.py\n+++ b/same.py\n@@ -1 +1 @@\n-a = 2\n+a = 3\n")
+    st.update_state(pr.ref, lambda s: s.plan.append(WorkItem(id=1, title="x", thread_ids=[], status="ready", patch=patch)))
+    head = sh(clone, "rev-parse", "HEAD").strip()
+    fixwork.adjust_patch(st, cfg, pr, 1)
+    assert (clone / "same.py").read_text() == "a = 3\n"
+    assert sh(clone, "rev-parse", "HEAD").strip() == head
+    item = st.get_state(pr.ref).item(1)
+    assert (item.mode, item.status, item.patch) == ("me", "pending", "")
+    with pytest.raises(ValueError, match="no agent patch"):
+        fixwork.adjust_patch(st, cfg, pr, 1)
+
+    # Changed your mind: back to the agent's patch, taken out of your checkout.
+    fixwork.unadjust_patch(st, cfg, pr, 1)
+    assert (clone / "same.py").read_text() == "a = 2\n"
+    item = st.get_state(pr.ref).item(1)
+    assert (item.mode, item.status, item.patch, item.adjusted_from) == ("agent", "ready", patch, None)
+
+    # Edited since: refused, nothing changes; keeping the files still goes back.
+    fixwork.adjust_patch(st, cfg, pr, 1)
+    (clone / "same.py").write_text("a = 4\n")
+    with pytest.raises(fixwork.CantUnadjust):
+        fixwork.unadjust_patch(st, cfg, pr, 1)
+    assert st.get_state(pr.ref).item(1).mode == "me" and (clone / "same.py").read_text() == "a = 4\n"
+    # Drop your changes instead: the file is back as committed, the item the agent's again.
+    fixwork.unadjust_patch(st, cfg, pr, 1, discard_edits=True)
+    assert st.get_state(pr.ref).item(1).mode == "agent" and (clone / "same.py").read_text() == "a = 2\n"
+    # And committing the agent's patch over edits you don't want: drop them first.
+    (clone / "same.py").write_text("a = 9\n")
+    fixwork.accept_patch(st, cfg, pr, 1, "Set a to 3", discard_edits=True)
+    assert (clone / "same.py").read_text() == "a = 3\n" and st.get_state(pr.ref).item(1).status == "committed"
+    assert sh(clone, "status", "--porcelain").strip() == ""
+
+
+def test_draft_records_its_prompt_and_clearing_the_patch_clears_it(setup, monkeypatch, tmp_path):
+    """Fix page: "Patch below matches this prompt" compares with the prompt the patch came from."""
+    from reviewr import fixwork
+    from reviewr.state import WorkItem
+    from reviewr.store import Store
+
+    cfg, pr, _clone = setup
+    st = Store(tmp_path / "s.sqlite3")
+    st.update_state(pr.ref, lambda s: s.plan.append(WorkItem(id=1, title="Make a 3", thread_ids=[], prompt="set a to 3")))
+    seen = []
+
+    def agent(worktree, prompt, model, slug=None):
+        seen.append(prompt)
+        (Path(worktree) / "same.py").write_text("a = 3\n")
+        return "Set a to 3."
+
+    monkeypatch.setattr(fixwork, "run_agent", agent)
+    monkeypatch.setattr(fixwork, "run_agent_with_summary", lambda *a, **k: (agent(*a, **k),) * 2)
+    monkeypatch.setattr(fixwork, "check_patch", lambda *a, **k: {})
+
+    def wait():
+        for _ in range(200):
+            item = st.get_state(pr.ref).item(1)
+            if item.status != "drafting":
+                return item
+            time.sleep(0.05)
+        raise AssertionError("the draft didn't finish")
+
+    fixwork.start_draft(st, cfg, pr, 1)
+    item = wait()
+    assert item.status == "ready" and "+a = 3" in item.patch
+    assert item.drafted_prompt == "set a to 3" == seen[0]
+    assert item.drafted_inputs is not None and item.drafted_inputs["instruction"] == item.instruction
+
+    # Editing the prompt doesn't change what the patch was drafted from.
+    st.update_state(pr.ref, lambda s: setattr(s.item(1), "prompt", "set a to 4"))
+    assert st.get_state(pr.ref).item(1).drafted_prompt == "set a to 3"
+
+    # Redrafting clears it while the old patch is gone, then records the new prompt.
+    started = []
+    monkeypatch.setattr(fixwork, "_submit", lambda *a: started.append(a))
+    fixwork.start_draft(st, cfg, pr, 1)
+    item = st.get_state(pr.ref).item(1)
+    assert (item.patch, item.drafted_prompt) == ("", None)
+
+    # Adjust in editor takes the patch away, and the prompt with it.
+    def drafted(s):
+        it = s.item(1)
+        it.status, it.patch, it.drafted_prompt = "ready", patch_for_same(), "x"
+
+    st.update_state(pr.ref, drafted)
+    fixwork.adjust_patch(st, cfg, pr, 1)
+    assert st.get_state(pr.ref).item(1).drafted_prompt is None
+
+
+def patch_for_same() -> str:
+    return "diff --git a/same.py b/same.py\n--- a/same.py\n+++ b/same.py\n@@ -1 +1 @@\n-a = 2\n+a = 3\n"
+
+
+def test_old_state_without_drafted_prompt_loads():
+    from reviewr.state import ReviewState
+
+    s = ReviewState.model_validate_json('{"plan": [{"id": 1, "title": "x", "thread_ids": [], "status": "ready", "patch": "p"}]}')
+    assert s.item(1).drafted_prompt is None
+
+
+def test_input_changes_ignores_line_numbers_and_template():
+    """Fix page: a patch is out of date only when what it was asked to do changed."""
+    from reviewr.agent import input_changes
+
+    old = {"threads": {"t1": {"comments": {"c1": ["alice", "Use exception()"]}, "note": ""}},
+           "instruction": "", "prompt": None}
+    same = {"threads": {"t1": {"comments": {"c1": ["alice", "Use exception()"]}, "note": ""}},
+            "instruction": "", "prompt": None}
+    assert input_changes(old, same) == []
+    assert input_changes(None, same) == []  # drafted before reviewr recorded inputs
+
+    reply = {**same, "threads": {"t1": {"comments": {"c1": ["alice", "Use exception()"], "c2": ["bob", "+1"]},
+                                        "note": "keep it small"}}}
+    assert input_changes(old, reply) == ["New reply from bob", "Your note changed"]
+
+    two = {**same, "threads": {"t1": {"comments": {"c1": ["alice", "Use logger.exception()"],
+                                                   "c2": ["bob", "+1"], "c3": ["bob", "and here"]}, "note": ""}}}
+    assert input_changes(old, two) == ["2 new replies from bob", "A comment was edited"]
+
+    assert input_changes(old, {**same, "instruction": "also tests", "prompt": "mine"}) == [
+        "The item's instruction changed", "The prompt was edited"]
+    assert input_changes(old, {**same, "threads": {}}) == ["The comments in this item changed"]
+
+
+def test_old_state_without_drafted_inputs_loads():
+    from reviewr.state import ReviewState
+
+    s = ReviewState.model_validate_json('{"plan": [{"id": 1, "title": "x", "thread_ids": [], "status": "ready", "patch": "p"}]}')
+    assert s.item(1).drafted_inputs is None

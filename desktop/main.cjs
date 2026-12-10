@@ -20,7 +20,7 @@
 // it has loaded, and quits. Used to check that startup works. REVIEWR_SMOKE_ROUTE
 // (e.g. "#/pr/owner/repo/1/overview") picks the page to screenshot.
 
-const { app, BrowserWindow, dialog, nativeTheme, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, nativeTheme, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const net = require("node:net");
@@ -31,10 +31,14 @@ const ROOT = path.resolve(__dirname, "..");
 const PACKAGED = app.isPackaged;
 const DEV = !PACKAGED && process.env.REVIEWR_DEV === "1";
 const CONFIG_DIR = path.join(os.homedir(), ".config", "reviewr");
-// Made from build/icon.svg by scripts/make-icons.sh; icon.icns is for packaging.
-// Electron's default icon is used if the file is missing.
-const ICON_FILE = path.join(__dirname, "build", "icon.png");
-const ICON = fs.existsSync(ICON_FILE) ? ICON_FILE : undefined;
+// Made from build/icon.svg by scripts/make-icons.sh; icon.icns and AppIcon.icon are for
+// packaging. Electron's default icon is used if a file is missing.
+const iconFile = (name) => {
+  const file = path.join(__dirname, "build", name);
+  return fs.existsSync(file) ? file : undefined;
+};
+const ICON = iconFile("icon.png");
+const ICON_DARK = iconFile("icon-dark.png") || ICON;
 const SMOKE = process.env.REVIEWR_SMOKE;
 const children = [];
 let logStream;
@@ -202,6 +206,33 @@ function createWindow(url, route = "") {
   return win;
 }
 
+// The standard menus, plus "Settings…" (⌘,) where macOS apps keep it: the app menu.
+// It opens Settings in the front window.
+function setMenu() {
+  const settings = {
+    label: "Settings…",
+    accelerator: "CmdOrCtrl+,",
+    click: () => {
+      const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+      if (win) win.webContents.executeJavaScript('location.hash = "#/settings"');
+    },
+  };
+  const mac = process.platform === "darwin";
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(mac ? [{
+      label: app.name,
+      submenu: [
+        { role: "about" }, { type: "separator" }, settings, { type: "separator" },
+        { role: "services" }, { type: "separator" },
+        { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" },
+      ],
+    }] : [{ label: "File", submenu: [settings, { type: "separator" }, { role: "quit" }] }]),
+    { role: "editMenu" },
+    { role: "viewMenu" },
+    { role: "windowMenu" },
+  ]));
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -218,7 +249,15 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     app.setName("reviewr");
-    if (process.platform === "darwin" && ICON) app.dock.setIcon(ICON);
+    setMenu();
+    // From source, the Dock shows Electron's icon unless it's set, so set ours and follow
+    // the system appearance. The packaged app leaves the Dock alone: macOS draws its icon
+    // from the bundle, which on macOS 26 adapts to dark, clear and tinted by itself.
+    if (process.platform === "darwin" && !PACKAGED && ICON) {
+      const setDockIcon = () => app.dock.setIcon(nativeTheme.shouldUseDarkColors ? ICON_DARK : ICON);
+      setDockIcon();
+      nativeTheme.on("updated", setDockIcon);
+    }
     try {
       const url = await startServers();
       createWindow(url, routeFrom(process.argv));

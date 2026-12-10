@@ -1,65 +1,162 @@
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import type { PRRef } from "../api";
-import { api } from "../api";
-import { storageGet } from "../lib";
-import { CopyField } from "./CopyField";
-import { OpenInEditor } from "./Brand";
+import { useState, type ReactNode } from "react";
+import { api, type WorkStatus } from "../api";
+import { useEditor } from "../lib";
+import { OpenInEditorIcon } from "./Brand";
+import { ArrowDownIcon, ArrowUpIcon, CheckIcon, CopyIcon, FolderIcon, GitBranchIcon, PencilIcon } from "./Icons";
+import { wrongBranch, type Workspace } from "./useWorkspace";
 
-/** Where the PR branch is checked out: the one place your edits, reviewr's commits and
- *  the final push all happen. */
-export function WorkPanel({ prRef, bare = false }: { prRef: PRRef; bare?: boolean }) {
-  const editor = storageGet("reviewr:editor") || "vscode";
-  const [opened, setOpened] = useState<string>();
-  const work = useQuery({ queryKey: ["work", prRef.number], queryFn: () => api.work(prRef), refetchInterval: 5000 });
-  const w = work.data;
-  if (!w) return null;
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** The drawer's Branch section: where the PR branch is checked out (the one place your
+ *  edits, reviewr's commits and the final push all happen) and how it compares with
+ *  GitHub. Checking out creates reviewr's own worktree if you have no checkout of the
+ *  branch; it doesn't open an editor. */
+export function BranchSection({ ws }: { ws: Workspace }) {
+  const editor = useEditor();
+  const [note, setNote] = useState<string>();
+  const w = ws.work.data;
+  const name = w?.branch ?? w?.expected_branch ?? "";
 
   const open = async () => {
     try {
-      const res = await api.open(prRef, { editor });
-      setOpened(`Opened: ${res.argv.join(" ")}`);
-      work.refetch();
+      await api.open(ws.prRef, { editor });
+      setNote(undefined);
     } catch (e) {
-      setOpened((e as Error).message);
+      setNote((e as Error).message);
+    }
+  };
+
+  const reveal = async () => {
+    try {
+      await api.reveal(ws.prRef);
+      setNote(undefined);
+    } catch (e) {
+      setNote((e as Error).message);
     }
   };
 
   return (
-    <section className={bare ? "env-panel bare" : "card env-panel"}>
-      <div className="row-wrap">
-        <strong className="small">Working in</strong>
-        {w.path ? (
-          <>
-            <CopyField value={w.path} label="Checkout path" />
-            <span className="pill">{w.branch ?? "detached at the PR head"}</span>
-            {!w.branch && <span className="muted tiny">Commits made here are pushed to {w.expected_branch}.</span>}
-            {w.created_by_reviewr && <span className="muted tiny">(created by reviewr; you had no checkout of this branch)</span>}
-          </>
-        ) : (
-          <span className="muted small">No checkout of <span className="mono">{w.branch}</span> yet. Opening it creates one.</span>
-        )}
+    <section className="ws-section" aria-labelledby="ws-branch">
+      <div className="ws-label" id="ws-branch">Branch</div>
+      <div className="ws-branch-row">
+        <GitBranchIcon className="ws-branch-icon" />
+        <span className="mono ws-branch-name truncate" title={branchTitle(w)}>{name}</span>
         <span className="grow" />
-        <OpenInEditor editor={editor} onClick={open} className="btn sm" />
+        <OpenInEditorIcon editor={editor} onClick={open}
+          disabledTitle={ws.checkedOut ? undefined : "Check out the branch to open it in your editor"} />
       </div>
-      {w.path && (
-        <div className="muted tiny">
-          {w.uncommitted?.length ? `${w.uncommitted.length} file${w.uncommitted.length === 1 ? "" : "s"} with uncommitted changes` : "No uncommitted changes"}
-          {" · "}{w.ahead ? `${w.ahead} commit${w.ahead === 1 ? "" : "s"} not on GitHub yet` : "nothing unpushed"}
-          {w.behind ? <span className="error"> · {w.behind} commit{w.behind === 1 ? "" : "s"} on GitHub you don't have; pull before submitting</span> : null}
-          {w.branch && w.expected_branch && w.branch !== w.expected_branch && (
-            <span className="error"> · expected {w.expected_branch}</span>
-          )}
-        </div>
+      {ws.unset ? (
+        <CloneButton ws={ws} />
+      ) : ws.setupRunning && !ws.checkedOut ? (
+        <button className="btn primary" disabled>Cloning and checking out…</button>
+      ) : !ws.checkedOut ? (
+        w && (
+          <button className="btn primary" onClick={() => ws.checkout.mutate()} disabled={ws.checkout.isPending}
+            title="Creates a checkout of the branch for reviewr's commits (or uses yours) and installs its dependencies">
+            {ws.checkout.isPending ? "Checking out…" : "Check out branch"}
+          </button>
+        )
+      ) : (
+        <>
+          <PathField path={w!.path!} onReveal={reveal} />
+          <GitChips w={w!} />
+        </>
       )}
-      {!bare && (
-      <p className="muted tiny">
-          Your edits here are what reviewr checks and commits, and Respond pushes this branch. reviewr never stages your
-          other changes: agent patches commit only their own files.
-        </p>
-      )}
-      {opened && <p className="muted tiny">{opened}</p>}
+      {ws.work.error && <p className="error tiny">{(ws.work.error as Error).message}</p>}
+      {ws.checkout.error && <p className="error tiny">{(ws.checkout.error as Error).message}</p>}
+      {ws.startSetup.error && <p className="error tiny">{(ws.startSetup.error as Error).message}</p>}
+      {note && <p className="error tiny">{note}</p>}
     </section>
   );
 }
 
+/** No clone of the repo yet: one button clones it (or finds a clone under the workspace
+ *  folder), checks out the branch and installs its dependencies. A clone you already
+ *  have elsewhere is added under Settings → Repositories. */
+function CloneButton({ ws }: { ws: Workspace }) {
+  const sv = ws.setup.data;
+  const { owner, repo } = ws.prRef;
+  const target = sv ? `${sv.workspace_dir.replace(/\/+$/, "")}/${owner}/${repo}` : "";
+  // The configured clone was moved or deleted: say so instead of where it would go.
+  const gone = sv?.needed && sv.needed.includes("isn't there anymore") ? sv.needed : null;
+  return (
+    <>
+      <button className="btn primary" onClick={() => ws.startSetup.mutate()} disabled={ws.startSetup.isPending}
+        title={`Clones ${owner}/${repo} (or uses a clone already in the workspace folder), checks out the branch and installs its dependencies`}>
+        {ws.startSetup.isPending ? "Starting…" : "Clone and check out"}
+      </button>
+      <p className="muted tiny ws-note">
+        {gone ?? (target && <>Clones into <span className="mono" title={target}>{shortPath(target)}</span></>)}
+        {(gone || target) && " · "}
+        <a href="#/settings">Use an existing clone</a>
+      </p>
+    </>
+  );
+}
+
+/** "/Users/ed/x/y/worktrees/repo-branch" -> "~/…/worktrees/repo-branch": the home folder
+ *  as ~, and when long, only the last two folders. The full path is in the tooltip. */
+export function shortPath(path: string): string {
+  const p = path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
+  if (p.length <= 34) return p;
+  const parts = p.split("/").filter(Boolean);
+  const head = p.startsWith("~") ? "~" : "";
+  const tail2 = parts.slice(-2).join("/");
+  return tail2.length <= 34 ? `${head}/…/${tail2}`.replace(/^\//, "") : `…/${parts[parts.length - 1]}`;
+}
+
+/** The checkout's folder: the folder button shows it in Finder, the copy button copies
+ *  the full path. */
+function PathField({ path, onReveal }: { path: string; onReveal: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(path);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* the full path is in the tooltip */
+    }
+  };
+  return (
+    <div className="ws-path">
+      <button type="button" className="icon-btn ws-path-btn" onClick={onReveal} aria-label="Show checkout in Finder" title="Show in Finder">
+        <FolderIcon />
+      </button>
+      <span className="mono ws-path-text truncate" title={path}>{shortPath(path)}</span>
+      <button type="button" className="icon-btn ws-path-btn" onClick={copy}
+        aria-label={copied ? "Copied" : "Copy checkout path"} title={copied ? "Copied" : "Copy path"}>
+        {copied ? <CheckIcon /> : <CopyIcon />}
+      </button>
+    </div>
+  );
+}
+
+function branchTitle(w: WorkStatus | undefined): string | undefined {
+  if (!w?.path) return undefined;
+  const where = w.created_by_reviewr ? "reviewr's checkout (you had none of this branch)" : "Your checkout";
+  if (!w.branch) return `${where}, detached at the PR head. Commits made there are pushed to ${w.expected_branch}.`;
+  return where;
+}
+
+/** How the checkout compares with GitHub, as icon + count chips; one green chip when
+ *  there is nothing to report. */
+function GitChips({ w }: { w: WorkStatus }) {
+  const chips: { kind: string; label: string; icon: ReactNode; count?: number }[] = [];
+  if (w.behind) chips.push({ kind: "bad", label: `${plural(w.behind, "commit", "commits")} behind GitHub. Pull before submitting.`, icon: <ArrowDownIcon />, count: w.behind });
+  if (wrongBranch(w)) chips.push({ kind: "bad", label: `Checked out on ${w.branch}, expected ${w.expected_branch}`, icon: <GitBranchIcon size={14} /> });
+  if (w.ahead) chips.push({ kind: "info", label: `${plural(w.ahead, "commit", "commits")} not pushed`, icon: <ArrowUpIcon />, count: w.ahead });
+  const changed = w.uncommitted?.length ?? 0;
+  if (changed) chips.push({ kind: "warn", label: `${plural(changed, "file", "files")} with uncommitted changes`, icon: <PencilIcon />, count: changed });
+  if (!chips.length) chips.push({ kind: "ok", label: "Clean, in sync with GitHub", icon: <CheckIcon /> });
+  return (
+    <div className="ws-chips" role="list" aria-label="Git status">
+      {chips.map((c) => (
+        <span key={c.label} role="listitem" className={`ws-chip ${c.kind}`} title={c.label} aria-label={c.label}>
+          {c.icon}
+          {c.count !== undefined && <span aria-hidden="true">{c.count}</span>}
+        </span>
+      ))}
+    </div>
+  );
+}

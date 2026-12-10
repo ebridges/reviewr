@@ -1,8 +1,16 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
-/** A read-only field with a copy button, for paths and commands. */
-export function CopyField({ value, label }: { value: string; label: string }) {
+/** A read-only field with a copy button, for paths and commands. `showEnd` scrolls a
+ *  value too long for the field to its end (the folder name, for a path); `icon` goes
+ *  before the value. */
+export function CopyField({ value, label, icon, showEnd = false, className = "" }: {
+  value: string; label: string; icon?: ReactNode; showEnd?: boolean; className?: string;
+}) {
   const [copied, setCopied] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (showEnd && input.current) input.current.scrollLeft = input.current.scrollWidth;
+  }, [showEnd, value]);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(value);
@@ -13,8 +21,9 @@ export function CopyField({ value, label }: { value: string; label: string }) {
     }
   };
   return (
-    <span className="copy-field">
-      <input className="copy-field-input mono" value={value} readOnly aria-label={label} title={value}
+    <span className={`copy-field ${className}`}>
+      {icon}
+      <input ref={input} className="copy-field-input mono" value={value} readOnly aria-label={label} title={value}
         size={Math.min(Math.max(value.length, 20), 80)} onFocus={(e) => e.target.select()} />
       <button className="copy-field-btn" onClick={copy} aria-label={copied ? "Copied" : `Copy ${label.toLowerCase()}`} title={copied ? "Copied" : "Copy"}>
         {copied ? (

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, type PRRef } from "../api";
-import { storageGet } from "../lib";
+import { useEditor } from "../lib";
 import { CopyField } from "./CopyField";
 import { OpenInEditor } from "./Brand";
 
@@ -9,7 +9,7 @@ import { OpenInEditor } from "./Brand";
  *  writes to it, so you can go there when something needs a hand. */
 export function CheckoutPath({ prRef, label = "Your checkout" }: { prRef: PRRef; label?: string }) {
   const work = useQuery({ queryKey: ["work", prRef.number], queryFn: () => api.work(prRef) });
-  const editor = storageGet("reviewr:editor") || "vscode";
+  const editor = useEditor();
   const [note, setNote] = useState<string>();
   const path = work.data?.path;
   if (!path) return null;

@@ -22,12 +22,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from reviewr import envs, git
-from reviewr.agent import prompt_for, run_agent
+from reviewr.agent import prompt_for, prompt_inputs, run_agent, run_agent_with_summary, split_reply
 from reviewr.checks import CheckReport, CheckRun, run_checks
 from reviewr.config import Config
 from reviewr.llm.check import check_patch
 from reviewr.models import PullRequest
-from reviewr.state import ProposedFix, ReviewState
+from reviewr.state import AgentDraft, ProposedFix, ReviewState
 from reviewr.store import Store
 
 log = logging.getLogger(__name__)
@@ -219,6 +219,7 @@ def start_draft(store: Store, cfg: Config, pr: PullRequest, item_id: int) -> Non
     def mark(s: ReviewState) -> None:
         item = s.item(item_id)
         item.status, item.error, item.patch, item.checks = "drafting", None, "", {}
+        item.drafted_prompt = item.drafted_inputs = None
         item.check_report, item.checks_running = None, False
 
     store.update_state(pr.ref, mark)
@@ -232,17 +233,23 @@ def _draft_job(store: Store, cfg: Config, pr: PullRequest, item_id: int, work: P
         state = store.get_state(pr.ref)
         item = state.item(item_id)
         git.create_draft_worktree(repo_cfg.path, draft, git.head_sha(work))
-        agent_log = run_agent(draft, prompt_for(pr, state, item), cfg.llm.model, pr.ref.slug)
+        prompt = prompt_for(pr, state, item)
+        inputs = prompt_inputs(pr, state, item)
+        agent_log, final = run_agent_with_summary(draft, prompt, cfg.llm.model, pr.ref.slug)
+        agent_summary, agent_notes = split_reply(final)
         patch = git.working_diff(draft, exclude=envs.provided_paths(repo_cfg))
         thread_checks = check_patch(pr, item.thread_ids, patch, cfg.llm)
 
         def drafted(s: ReviewState) -> None:
             it = s.item(item_id)
             it.patch, it.checks, it.agent_log, it.checks_running = patch, thread_checks, agent_log, True
+            it.agent_summary, it.agent_notes = agent_summary, agent_notes
+            it.drafted_prompt = prompt
+            it.drafted_inputs = inputs  # what "Patch below matches this prompt" compares with
 
         store.update_state(pr.ref, drafted)
         try:
-            report = run_checks(cfg, pr.ref.slug, draft, patch) if repo_cfg.checks else None
+            report = run_checks(cfg, pr.ref.slug, draft, patch, base=git.head_sha(draft)) if repo_cfg.checks else None
         except Exception as e:  # e.g. installing the branch's dependencies failed
             log.exception("Checks for item %s failed to run", item_id)
             report = _failed_report(str(e))
@@ -266,9 +273,13 @@ def _draft_job(store: Store, cfg: Config, pr: PullRequest, item_id: int, work: P
 
 
 def accept_patch(store: Store, cfg: Config, pr: PullRequest, item_id: int, message: str,
-                 allow_conflicts: bool = False) -> ReviewState:
+                 allow_conflicts: bool = False, discard_edits: bool = False) -> ReviewState:
+    """Commit the agent's patch. `discard_edits` first drops your uncommitted edits to
+    the files it changes (you chose the agent's version over them)."""
     work = work_worktree(cfg, pr)
     item = store.get_state(pr.ref).item(item_id)
+    if discard_edits and item.patch.strip():
+        git.discard_edits(work, git.patch_paths(item.patch))
     if item.status == "ready" and not item.patch.strip():
         raise ValueError(
             "The agent made no changes for this item, so there's nothing to commit. If the code already does what the "
@@ -279,13 +290,71 @@ def accept_patch(store: Store, cfg: Config, pr: PullRequest, item_id: int, messa
     sha, _, conflicts = apply_patch_and_commit(cfg, pr, work, item.patch, message, allow_conflicts)
 
     def committed(s: ReviewState) -> None:
-        it = s.item(item_id)
-        it.status, it.commit_sha, it.edit_conflicts = "committed", sha, conflicts
+        s.mark_committed(item_id, sha).edit_conflicts = conflicts
 
     return store.update_state(pr.ref, committed)
 
 
 # Checks (lint and tests for the item's files)
+
+def adjust_patch(store: Store, cfg: Config, pr: PullRequest, item_id: int) -> ReviewState:
+    """"Adjust in editor": write the agent's patch into your checkout as uncommitted
+    edits, and make the item yours, so you change it in your editor and commit it."""
+    item = store.get_state(pr.ref).item(item_id)
+    if item.mode != "agent" or item.status != "ready" or not item.patch.strip():
+        raise ValueError("There's no agent patch to adjust.")
+    try:
+        git.apply_to_worktree(work_worktree(cfg, pr), item.patch)
+    except git.GitError as e:
+        raise ValueError(
+            "The patch doesn't apply to your checkout: the files it changes have uncommitted edits "
+            "or changed since the draft. Commit or stash them, or redraft."
+        ) from e
+
+    def yours(s: ReviewState) -> None:
+        it = s.item(item_id)
+        it.adjusted_from = AgentDraft(
+            patch=it.patch, checks=it.checks, agent_log=it.agent_log, agent_summary=it.agent_summary,
+            agent_notes=it.agent_notes, drafted_prompt=it.drafted_prompt,
+            drafted_inputs=it.drafted_inputs,
+        )
+        it.mode, it.status, it.patch, it.checks, it.check_report = "me", "pending", "", {}, None
+        it.drafted_prompt = it.drafted_inputs = None
+
+    return store.update_state(pr.ref, yours)
+
+
+class CantUnadjust(ValueError):
+    """The patch can't be taken back out of your checkout: you've edited those lines since."""
+
+
+def unadjust_patch(store: Store, cfg: Config, pr: PullRequest, item_id: int, keep_files: bool = False,
+                   discard_edits: bool = False) -> ReviewState:
+    """Undo "Adjust in editor": the item goes back to the agent's patch. Unless
+    `keep_files`, the patch is taken back out of your checkout first; if you've edited
+    those lines since, nothing changes and CantUnadjust says so. `discard_edits` drops
+    your edits to the patch's files instead (back to HEAD), whatever they are."""
+    item = store.get_state(pr.ref).item(item_id)
+    draft = item.adjusted_from
+    if item.mode != "me" or draft is None or item.status == "committed":
+        raise ValueError("There's no agent patch to go back to.")
+    if discard_edits:
+        git.discard_edits(work_worktree(cfg, pr), git.patch_paths(draft.patch))
+    elif not keep_files and not git.unapply_from_worktree(work_worktree(cfg, pr), draft.patch):
+        raise CantUnadjust(
+            "You've changed those lines since, so the agent's patch can't be taken back out without "
+            "losing your edits. Keep your changes, or drop them and use the agent's patch."
+        )
+
+    def back(s: ReviewState) -> None:
+        it = s.item(item_id)
+        it.mode, it.status, it.patch, it.checks = "agent", "ready", draft.patch, draft.checks
+        it.agent_log, it.agent_summary, it.agent_notes = draft.agent_log, draft.agent_summary, draft.agent_notes
+        it.drafted_prompt, it.check_report, it.adjusted_from = draft.drafted_prompt, None, None
+        it.drafted_inputs = draft.drafted_inputs
+
+    return store.update_state(pr.ref, back)
+
 
 def _failed_report(message: str) -> CheckReport:
     return CheckReport(
@@ -298,7 +367,7 @@ def start_checks(store: Store, cfg: Config, pr: PullRequest, item_id: int) -> No
     """Run checks in a throwaway worktree: on the agent's patch, or on a copy of your
     uncommitted changes (your own worktree and its .venv/node_modules are left alone)."""
     if not cfg.repos[pr.ref.slug].checks:
-        raise ValueError(f'No checks are set up for {pr.ref.slug}. Add them under Settings → Workspace, or run workspace setup to detect them.')
+        raise ValueError(f'No checks are set up for {pr.ref.slug}. Add them under Settings → Repositories, or run workspace setup to detect them.')
     work = work_worktree(cfg, pr)
     store.update_state(pr.ref, lambda s: setattr(s.item(item_id), "checks_running", True))
     _submit(pr, item_id, _checks_job, store, cfg, pr, item_id, work)
@@ -317,7 +386,7 @@ def _checks_job(store: Store, cfg: Config, pr: PullRequest, item_id: int, work: 
         git.create_draft_worktree(repo_cfg.path, scratch, git.head_sha(work))
         if patch.strip():
             git.apply_to_worktree(scratch, patch)
-        report = run_checks(cfg, pr.ref.slug, scratch, patch)
+        report = run_checks(cfg, pr.ref.slug, scratch, patch, base=git.head_sha(scratch))
     except Exception as e:
         log.exception("Checks for item %s failed to run", item_id)
         report = _failed_report(str(e))
@@ -356,8 +425,7 @@ def commit_own_changes(store: Store, cfg: Config, pr: PullRequest, item_id: int,
     sha = git.commit_paths(work_worktree(cfg, pr), message, [p for p in paths if p not in excluded])
 
     def committed(s: ReviewState) -> None:
-        it = s.item(item_id)
-        it.status, it.commit_sha = "committed", sha
+        s.mark_committed(item_id, sha)
 
     return store.update_state(pr.ref, committed)
 

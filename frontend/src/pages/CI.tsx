@@ -192,9 +192,9 @@ function CITriage({ prRef, s }: { prRef: PRRef; s: CISession }) {
       <div className="row-wrap">
         <span className="grow" />
         {open.length ? (
-          <a className="btn primary" href={prHref(prRef, "ci", `fix/${encodeURIComponent(open[0].id)}`)}>Next: Fix {plural(open.length, "failure")} <span aria-hidden="true">→</span></a>
+          <a className="btn primary" href={prHref(prRef, "ci", `fix/${encodeURIComponent(open[0].id)}`)}>Fix {plural(open.length, "failure")} <span aria-hidden="true">→</span></a>
         ) : (
-          <a className="btn primary" href={prHref(prRef, "ci", "finish")}>Next: Finish <span aria-hidden="true">→</span></a>
+          <a className="btn primary" href={prHref(prRef, "ci", "finish")}>Continue to Finish <span aria-hidden="true">→</span></a>
         )}
       </div>
     </main>

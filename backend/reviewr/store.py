@@ -88,6 +88,18 @@ class Store:
             ).fetchone()
         return ReviewState.model_validate_json(row[0]) if row else ReviewState()
 
+    def list_states(self) -> dict[str, ReviewState]:
+        """Every PR's review state, by PR key."""
+        with self._lock:
+            rows = self._db.execute("select pr_key, json from review_state").fetchall()
+        out = {}
+        for key, js in rows:
+            try:
+                out[key] = ReviewState.model_validate_json(js)
+            except ValidationError:
+                continue
+        return out
+
     def update_state(self, ref: PRRef, change: Callable[[ReviewState], None]) -> ReviewState:
         """Read, apply `change`, and write back under the lock."""
         with self._lock:

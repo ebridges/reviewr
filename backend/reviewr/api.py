@@ -6,17 +6,18 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from reviewr import (
     ai,
@@ -25,6 +26,7 @@ from reviewr import (
     envs,
     fixwork,
     git,
+    github_issues,
     guidance,
     jira,
     merge,
@@ -32,8 +34,17 @@ from reviewr import (
     submit,
     workspace,
 )
-from reviewr.agent import agent_prompt
-from reviewr.config import GUIDANCE_STEPS, Config, load_config, save_config, settings_path
+from reviewr.agent import agent_prompt, input_changes, prompt_inputs
+from reviewr.config import (
+    GUIDANCE_STEPS,
+    Config,
+    collapse_path,
+    expand_path,
+    load_config,
+    save_config,
+    settings_path,
+    update_config,
+)
 from reviewr.editor import EditorError, open_in_editor
 from reviewr.github import GitHubClient, GitHubError, fetch_pull_request
 from reviewr.github.fetch import PR_LISTS, close_pull_request, list_pull_requests, set_draft
@@ -44,7 +55,14 @@ from reviewr.llm.planning import make_plan
 from reviewr.llm.replies import draft_replies
 from reviewr.llm.triage import suggest, threads_hash
 from reviewr.models import PRRef, PRSummary, PullRequest, StaleTrace
-from reviewr.state import RESOLVE_BY_DEFAULT, Decision, JiraIssue, ReviewState, ThreadDecision
+from reviewr.state import (
+    RESOLVE_BY_DEFAULT,
+    Decision,
+    ReviewState,
+    SubmittedReview,
+    ThreadDecision,
+    TrackerIssue,
+)
 from reviewr.store import Store
 
 # Configured here as well as in the CLI, because `serve --reload` imports this module
@@ -74,22 +92,40 @@ def _ref(owner: str, repo: str, number: int) -> PRRef:
 
 def _load_pr(ref: PRRef, refresh: bool = False) -> PullRequest:
     cached = store().get_pr(ref)
+    # A review posted since this copy was fetched resolved threads and moved the branch:
+    # fetch again whatever the interval, or every page shows the PR as it was before.
+    submitted = store().get_state(ref).submitted_at if cached else None
+    behind = bool(cached and submitted and submitted > cached.fetched_at)
     fresh = cached and datetime.now(UTC) - cached.fetched_at < MIN_REFRESH_INTERVAL
-    if cached and (not refresh or fresh):
+    if cached and not behind and (not refresh or fresh):
         return cached
     try:
         pr = fetch_pull_request(github(), ref)
     except GitHubError as e:
+        if behind and not refresh:
+            return cached  # offline: the old copy beats an error page
         raise HTTPException(502, str(e)) from e
     store().put_pr(pr)
     return pr
 
 
+NO_CLONE = "Set up the workspace first: use Clone and check out in the Workspace panel."
+
+
+def _has_clone(ref: PRRef) -> bool:
+    return workspace.needed(load_config(), ref.slug) is None
+
+
+def _need_clone(ref: PRRef) -> None:
+    """409 for actions that need a clone of the repo (or a checkout of the branch) while
+    reviewr has none: the Workspace panel sets it up."""
+    if not _has_clone(ref):
+        raise HTTPException(409, NO_CLONE)
+
+
 def _repo_path(ref: PRRef) -> Path:
-    try:
-        return load_config().repo_path(ref.slug)
-    except LookupError as e:
-        raise HTTPException(400, str(e)) from e
+    _need_clone(ref)
+    return load_config().repo_path(ref.slug)
 
 
 def _llm(fn, *args, **kwargs):
@@ -100,6 +136,10 @@ def _llm(fn, *args, **kwargs):
 
 
 def _traces(pr: PullRequest) -> dict[str, StaleTrace]:
+    """Where outdated threads' lines are now. Needs a clone; without one, suggestions
+    go without it."""
+    if not _has_clone(pr.ref):
+        return {}
     repo = _repo_path(pr.ref)
     return {
         t.id: git.trace_stale(repo, t.path, t.original_commit, t.original_line, pr.head_oid)
@@ -126,6 +166,30 @@ def get_prs(which: str = "mine") -> list[PRSummary]:
         return list_pull_requests(github(), which)
     except GitHubError as e:
         raise HTTPException(502, str(e)) from e
+
+
+class SubmittedPR(BaseModel):
+    ref: PRRef
+    title: str
+    url: str
+    head_ref: str
+    last: SubmittedReview
+    reviews: int
+
+
+@app.get("/api/submitted")
+def get_submitted() -> list[SubmittedPR]:
+    """PRs you've posted a review on from Respond, most recent first."""
+    states = store().list_states()
+    out = []
+    for pr in store().list_prs():
+        s = states.get(pr.ref.key)
+        if not s or not s.submitted_at:
+            continue
+        last = s.submissions[-1] if s.submissions else SubmittedReview(submitted_at=s.submitted_at)
+        out.append(SubmittedPR(ref=pr.ref, title=pr.title, url=pr.url, head_ref=pr.head_ref, last=last,
+                               reviews=max(1, len(s.submissions))))
+    return sorted(out, key=lambda p: p.last.submitted_at, reverse=True)
 
 
 class StatusRequest(BaseModel):
@@ -168,7 +232,7 @@ def post_suggest(owner: str, repo: str, number: int, force: bool = False) -> Rev
     suggestions = _llm(suggest, pr, _traces(pr), load_config().llm)
 
     def save(s: ReviewState) -> None:
-        s.suggestions, s.suggested_for = suggestions, h
+        s.suggestions, s.suggested_for, s.suggested_at = suggestions, h, datetime.now(UTC)
 
     return store().update_state(ref, save)
 
@@ -176,9 +240,29 @@ def post_suggest(owner: str, repo: str, number: int, force: bool = False) -> Rev
 @app.get(PR + "/threads/{thread_id}/trace")
 def get_trace(owner: str, repo: str, number: int, thread_id: str) -> StaleTrace:
     ref = _ref(owner, repo, number)
+    _need_clone(ref)
     pr = _load_pr(ref)
     t = pr.thread(thread_id)
     return git.trace_stale(_repo_path(ref), t.path, t.original_commit, t.original_line, pr.head_oid)
+
+
+@app.post(PR + "/threads/{thread_id}/trace/fetch")
+def post_trace_fetch(owner: str, repo: str, number: int, thread_id: str) -> StaleTrace:
+    """Fetch the commit a stale comment was written on, if the clone doesn't have it, and
+    trace again. GitHub serves a commit by its SHA; if that fails, the PR's head ref."""
+    ref = _ref(owner, repo, number)
+    path = _repo_path(ref)
+    pr = _load_pr(ref)
+    t = pr.thread(thread_id)
+    if not t.original_commit:
+        raise HTTPException(409, "GitHub didn't say which commit this comment was written on.")
+    if not git.has_commit(path, t.original_commit):
+        error = merge._fetch(path, t.original_commit, force=True, retry=True)
+        if error and not git.has_commit(path, t.original_commit):
+            merge._fetch(path, f"refs/pull/{number}/head", force=True, retry=True)
+        if not git.has_commit(path, t.original_commit):
+            raise HTTPException(502, f"Couldn't fetch {t.original_commit[:7]} from GitHub: {error or 'not found'}")
+    return git.trace_stale(path, t.path, t.original_commit, t.original_line, pr.head_oid)
 
 
 class DecideRequest(BaseModel):
@@ -271,10 +355,52 @@ def post_plan(owner: str, repo: str, number: int) -> ReviewState:
     ref = _ref(owner, repo, number)
     pr = _load_pr(ref)
     state = store().get_state(ref)
-    if any(w.status in ("drafting", "committed") for w in state.plan):
-        raise HTTPException(409, "Work has started on this plan; it can't be regenerated.")
-    items = _llm(make_plan, pr, state, load_config().llm)
-    return store().update_state(ref, lambda s: setattr(s, "plan", items))
+    earlier = [w for w in state.plan if w.submitted]
+    current = state.current_plan()
+    if any(w.status in ("drafting", "committed") for w in current):
+        # Work has started: plan only the Fix threads with no work item yet, after the rest.
+        keep, todo = current, state.unplanned_fix_ids()
+        if not todo:
+            raise HTTPException(409, "Every Fix thread already has a work item, and work has started, so the plan can't be regrouped.")
+    else:
+        keep, todo = [], state.unplanned_fix_ids() + [t for w in current for t in w.thread_ids]
+        todo = [t for t in state.fix_thread_ids() if t in set(todo)]  # in decision order
+    new = _llm(make_plan, pr, state, load_config().llm, todo)
+    start = max((w.id for w in earlier + keep), default=0)
+    for n, w in enumerate(new, 1):
+        w.id = start + n
+
+    def apply(s: ReviewState) -> None:
+        s.plan = earlier + keep + new
+
+    return store().update_state(ref, apply)
+
+
+class PlanOrder(BaseModel):
+    ids: list[int]
+
+
+@app.put(PR + "/plan/order")
+def put_plan_order(owner: str, repo: str, number: int, req: PlanOrder) -> ReviewState:
+    """Reorder the work items: the commit order."""
+    try:
+        return store().update_state(_ref(owner, repo, number), lambda s: s.reorder_plan(req.ids))
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+class MergeItems(BaseModel):
+    ids: list[int]
+    title: str | None = None
+
+
+@app.post(PR + "/plan/merge")
+def post_plan_merge(owner: str, repo: str, number: int, req: MergeItems) -> ReviewState:
+    """Merge work items into one (one commit)."""
+    try:
+        return store().update_state(_ref(owner, repo, number), lambda s: s.merge_items(req.ids, req.title))
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
 
 
 class ItemPatch(BaseModel):
@@ -289,7 +415,9 @@ class ItemPatch(BaseModel):
 def patch_item(owner: str, repo: str, number: int, item_id: int, req: ItemPatch) -> ReviewState:
     def save(s: ReviewState) -> None:
         item = s.item(item_id)
-        if req.mode in ("agent", "me"):
+        if req.mode in ("agent", "me") and req.mode != item.mode:
+            if item.status in ("committed", "drafting"):
+                raise ValueError(f"This work item is {item.status}; who does it can't change now.")
             item.mode = req.mode
         if req.title:
             item.title = req.title
@@ -300,7 +428,10 @@ def patch_item(owner: str, repo: str, number: int, item_id: int, req: ItemPatch)
         elif req.prompt is not None:
             item.prompt = req.prompt if req.prompt.strip() else None
 
-    return store().update_state(_ref(owner, repo, number), save)
+    try:
+        return store().update_state(_ref(owner, repo, number), save)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
 
 
 @app.get(PR + "/plan/{item_id}/prompt")
@@ -310,7 +441,9 @@ def get_item_prompt(owner: str, repo: str, number: int, item_id: int) -> dict:
     pr, state = _load_pr(ref), store().get_state(ref)
     item = state.item(item_id)
     default = agent_prompt(pr, state, item)
-    return {"prompt": item.prompt or default, "default": default, "edited": item.prompt is not None}
+    changes = input_changes(item.drafted_inputs, prompt_inputs(pr, state, item)) if item.patch else []
+    return {"prompt": item.prompt or default, "default": default, "edited": item.prompt is not None,
+            "changes": changes}
 
 
 @app.post(PR + "/plan/{item_id}/already-done")
@@ -340,6 +473,7 @@ def post_item_already_done(owner: str, repo: str, number: int, item_id: int) -> 
 def post_draft_all(owner: str, repo: str, number: int) -> ReviewState:
     """Start background drafts for every agent item that doesn't have one yet."""
     ref = _ref(owner, repo, number)
+    _need_clone(ref)
     pr = _load_pr(ref)
     cfg = load_config()
     for item in store().get_state(ref).plan:
@@ -351,6 +485,7 @@ def post_draft_all(owner: str, repo: str, number: int) -> ReviewState:
 @app.post(PR + "/plan/{item_id}/draft")
 def post_draft(owner: str, repo: str, number: int, item_id: int) -> ReviewState:
     ref = _ref(owner, repo, number)
+    _need_clone(ref)
     fixwork.start_draft(store(), load_config(), _load_pr(ref), item_id)
     return store().get_state(ref)
 
@@ -359,6 +494,7 @@ class CommitRequest(BaseModel):
     message: str
     paths: list[str] | None = None  # your own items: the files to include
     allow_conflicts: bool = False  # commit even if your edits would conflict with it
+    discard_edits: bool = False  # drop your uncommitted edits to the patch's files first
 
 
 def _edits_conflict(e: git.EditsWouldConflict) -> HTTPException:
@@ -369,18 +505,48 @@ def _edits_conflict(e: git.EditsWouldConflict) -> HTTPException:
 @app.post(PR + "/plan/{item_id}/accept")
 def post_accept(owner: str, repo: str, number: int, item_id: int, req: CommitRequest) -> ReviewState:
     ref = _ref(owner, repo, number)
+    _need_clone(ref)
     try:
-        return fixwork.accept_patch(store(), load_config(), _load_pr(ref), item_id, req.message, req.allow_conflicts)
+        return fixwork.accept_patch(store(), load_config(), _load_pr(ref), item_id, req.message, req.allow_conflicts,
+                                    req.discard_edits)
     except git.EditsWouldConflict as e:
         raise _edits_conflict(e) from e
     except (ValueError, git.GitError) as e:
         raise HTTPException(409, str(e)) from e
 
 
+class UnadjustRequest(BaseModel):
+    keep_files: bool = False
+    discard_edits: bool = False  # drop your edits to the patch's files (back to HEAD)
+
+
+@app.post(PR + "/plan/{item_id}/unadjust")
+def post_unadjust(owner: str, repo: str, number: int, item_id: int, req: UnadjustRequest) -> ReviewState:
+    """Undo "Adjust in editor": back to the agent's patch, taking it out of your checkout
+    unless `keep_files`. 409 with code "cant_unadjust" if you've edited those lines since."""
+    ref = _ref(owner, repo, number)
+    _need_clone(ref)
+    try:
+        return fixwork.unadjust_patch(store(), load_config(), _load_pr(ref), item_id, req.keep_files, req.discard_edits)
+    except fixwork.CantUnadjust as e:
+        raise HTTPException(409, {"code": "cant_unadjust", "message": str(e)}) from e
+    except (ValueError, git.GitError) as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@app.post(PR + "/plan/{item_id}/adjust")
+def post_adjust(owner: str, repo: str, number: int, item_id: int) -> ReviewState:
+    """Take the agent's patch into your checkout as uncommitted edits; the item becomes yours."""
+    ref = _ref(owner, repo, number)
+    _need_clone(ref)
+    return _plan_call(fixwork.adjust_patch, store(), load_config(), _load_pr(ref), item_id)
+
+
 @app.post(PR + "/plan/{item_id}/checks")
 def post_run_checks(owner: str, repo: str, number: int, item_id: int) -> ReviewState:
     """Lint and tests for the item's changed files only (never end-to-end suites)."""
     ref = _ref(owner, repo, number)
+    _need_clone(ref)
     try:
         fixwork.start_checks(store(), load_config(), _load_pr(ref), item_id)
     except (ValueError, git.GitError) as e:
@@ -398,29 +564,40 @@ def _env_reader(pr: PullRequest) -> envs.Reader:
 @app.get(PR + "/envs")
 def get_envs(owner: str, repo: str, number: int) -> list[envs.EnvStatus]:
     pr = _load_pr(_ref(owner, repo, number))
-    if pr.ref.slug not in load_config().repos:
+    if not _has_clone(pr.ref):
         return []
-    return envs.status(load_config(), pr.ref.slug, _env_reader(pr))
+    return envs.status(load_config(), pr.ref.slug, _env_reader(pr), pr.ref.key)
 
 
 _env_jobs = ThreadPoolExecutor(max_workers=2, thread_name_prefix="envs")
 
 
 @app.post(PR + "/envs/install")
-def post_install_envs(owner: str, repo: str, number: int) -> list[envs.EnvStatus]:
-    """Install the branch's dependencies in the background (no-op for ready ones)."""
-    pr = _load_pr(_ref(owner, repo, number))
+def post_install_envs(owner: str, repo: str, number: int, name: str | None = None) -> list[envs.EnvStatus]:
+    """Install the branch's dependencies in the background (no-op for ready ones). With
+    `name`, only that one (e.g. to retry an install that failed)."""
+    ref = _ref(owner, repo, number)
+    _need_clone(ref)
+    pr = _load_pr(ref)
     cfg = load_config()
+    if name is not None and name not in {e.name for e in cfg.repos[pr.ref.slug].envs}:
+        raise HTTPException(404, f"No dependency install named {name}")
+    return _start_installs(cfg, pr, only=name)
+
+
+def _start_installs(cfg, pr: PullRequest, only: str | None = None) -> list[envs.EnvStatus]:
+    """Start the PR's dependency installs in the background and return their status."""
     read = _env_reader(pr)
     for env in cfg.repos[pr.ref.slug].envs:
-        _env_jobs.submit(_install_quietly, cfg, pr.ref.slug, env, read)
+        if only is None or env.name == only:
+            _env_jobs.submit(_install_quietly, cfg, pr.ref.slug, env, read, pr.ref.key)
     time.sleep(0.2)  # let the jobs take their locks so the status shows "installing"
-    return envs.status(cfg, pr.ref.slug, read)
+    return envs.status(cfg, pr.ref.slug, read, pr.ref.key)
 
 
-def _install_quietly(cfg, slug, env, read) -> None:
+def _install_quietly(cfg, slug, env, read, user=None) -> None:
     try:
-        envs.ensure(cfg, slug, env, read)
+        envs.ensure(cfg, slug, env, read, user)
     except envs.EnvError:
         log.exception("Installing %s failed", env.name)  # status shows "failed" with the log
 
@@ -445,15 +622,37 @@ def post_setup(owner: str, repo: str, number: int) -> dict:
 def get_work(owner: str, repo: str, number: int) -> dict:
     """Where the PR branch is checked out, how it compares with GitHub, what's uncommitted."""
     pr = _load_pr(_ref(owner, repo, number))
+    if not _has_clone(pr.ref):  # nothing checked out yet; the Workspace panel offers to set it up
+        return {"path": None, "branch": pr.head_ref, "expected_branch": pr.head_ref, "created_by_reviewr": False}
     try:
         return fixwork.work_status(load_config(), pr)
     except (LookupError, git.GitError) as e:
         raise HTTPException(400, str(e)) from e
 
 
+@app.post(PR + "/work/checkout")
+def post_work_checkout(owner: str, repo: str, number: int) -> dict:
+    """Check out the PR branch (the same checkout Open in editor uses, created if you
+    have none) without opening an editor, and start installing its dependencies in the
+    background. Returns the checkout's status, as GET .../work does."""
+    ref = _ref(owner, repo, number)
+    _need_clone(ref)
+    pr = _load_pr(ref)
+    cfg = load_config()
+    try:
+        fixwork.work_worktree(cfg, pr)
+        work = fixwork.work_status(cfg, pr)
+    except (LookupError, git.GitError) as e:
+        raise HTTPException(400, str(e)) from e
+    if pr.ref.slug in cfg.repos:
+        _start_installs(cfg, pr)
+    return work
+
+
 @app.get(PR + "/work/diff")
 def get_work_diff(owner: str, repo: str, number: int) -> dict:
     ref = _ref(owner, repo, number)
+    _need_clone(ref)
     cfg = load_config()
     pr = _load_pr(ref)
     return {"diff": fixwork.own_changes(cfg, pr), "worktree": str(fixwork.work_worktree(cfg, pr))}
@@ -462,12 +661,14 @@ def get_work_diff(owner: str, repo: str, number: int) -> dict:
 @app.post(PR + "/plan/{item_id}/check")
 def post_check(owner: str, repo: str, number: int, item_id: int) -> ReviewState:
     ref = _ref(owner, repo, number)
+    _need_clone(ref)
     return _llm(fixwork.check_own_changes, store(), load_config(), _load_pr(ref), item_id)
 
 
 @app.post(PR + "/plan/{item_id}/commit")
 def post_commit_own(owner: str, repo: str, number: int, item_id: int, req: CommitRequest) -> ReviewState:
     ref = _ref(owner, repo, number)
+    _need_clone(ref)
     try:
         if not req.paths:
             raise HTTPException(400, "Choose the files to commit.")
@@ -476,11 +677,7 @@ def post_commit_own(owner: str, repo: str, number: int, item_id: int, req: Commi
         raise HTTPException(409, str(e)) from e
 
 
-# Jira
-
-class JiraRequest(BaseModel):
-    thread_ids: list[str] | None = None  # None: deferred threads not already in an issue
-
+# Fixes for your own changes
 
 class OwnFixRequest(BaseModel):
     failure: str
@@ -508,6 +705,7 @@ def post_own_fix(owner: str, repo: str, number: int, item_id: int, req: OwnFixRe
 @app.post(PR + "/plan/{item_id}/fix/apply")
 def post_own_fix_apply(owner: str, repo: str, number: int, item_id: int) -> ReviewState:
     ref = _ref(owner, repo, number)
+    _need_clone(ref)
     return _plan_call(fixwork.apply_own_fix, store(), load_config(), _load_pr(ref), item_id)
 
 
@@ -517,12 +715,24 @@ def delete_own_fix(owner: str, repo: str, number: int, item_id: int) -> ReviewSt
     return _plan_call(fixwork.discard_own_fix, store(), load_config(), _load_pr(ref), item_id)
 
 
-@app.post(PR + "/jira")
-def post_jira(owner: str, repo: str, number: int, req: JiraRequest) -> ReviewState:
-    """Create one Jira issue for deferred threads. This writes to Jira."""
+# Follow-up issues (Jira, GitHub Issues)
+
+class IssueRequest(BaseModel):
+    tracker: Literal["jira", "github"] | None = None  # None: the one chosen in Settings
+    thread_ids: list[str] | None = None  # None: deferred threads not already in an issue
+
+
+@app.post(PR + "/issue")
+def post_issue(owner: str, repo: str, number: int, req: IssueRequest) -> ReviewState:
+    """Create one follow-up issue for deferred threads, in Jira or GitHub Issues. This
+    writes to the tracker."""
     cfg = load_config()
-    if not cfg.jira:
-        raise HTTPException(400, "Jira isn't set up. Add it under Settings → Jira.")
+    tracker = req.tracker or cfg.issue_tracker
+    if tracker is None:
+        raise HTTPException(400, "No issue tracker is set up. Choose one under Settings → Issue tracking.")
+    if (tracker == "jira" and not cfg.jira) or (tracker == "github" and not cfg.github_issues):
+        name = "Jira" if tracker == "jira" else "GitHub Issues"
+        raise HTTPException(400, f"{name} isn't set up. Add it under Settings → Issue tracking.")
     ref = _ref(owner, repo, number)
     pr = _load_pr(ref)
     state = store().get_state(ref)
@@ -534,12 +744,15 @@ def post_jira(owner: str, repo: str, number: int, req: JiraRequest) -> ReviewSta
     titles = {tid: s.title for tid, s in state.suggestions.items()}
     notes = {tid: state.decisions[tid].note for tid in ids if tid in state.decisions}
     try:
-        key, url = jira.create_issue(cfg.jira, pr, threads, titles, notes)
-    except jira.JiraError as e:
+        if tracker == "jira":
+            key, url = jira.create_issue(cfg.jira, pr, threads, titles, notes)
+        else:
+            key, url = github_issues.create_issue(github(), cfg.github_issues, pr, threads, titles, notes)
+    except (jira.JiraError, github_issues.GitHubIssuesError, GitHubError) as e:
         raise HTTPException(502, str(e)) from e
 
     def save(s: ReviewState) -> None:
-        s.jira_issues.append(JiraIssue(key=key, url=url, thread_ids=ids))
+        s.jira_issues.append(TrackerIssue(key=key, url=url, thread_ids=ids, tracker=tracker))
         for tid in ids:
             d = s.decisions.get(tid)
             if d:
@@ -549,11 +762,14 @@ def post_jira(owner: str, repo: str, number: int, req: JiraRequest) -> ReviewSta
     return store().update_state(ref, save)
 
 
+
 # Respond
 
 def _work_path(pr: PullRequest) -> Path | None:
     """The checkout of the PR branch if there is one. Never creates it: read-only views
     such as the Respond preview must not change anything in your clone."""
+    if not _has_clone(pr.ref):
+        return None
     try:
         return fixwork.existing_work_tree(load_config(), pr)
     except LookupError:
@@ -569,7 +785,9 @@ def get_submission(owner: str, repo: str, number: int) -> submit.Submission:
 
 def _github_branch(pr: PullRequest) -> str | None:
     """GitHub's copy of the PR branch (origin/<branch>), fetched if it hasn't been in the
-    last minute; None if it isn't available locally."""
+    last minute; None if it isn't available locally (or there's no clone yet)."""
+    if not _has_clone(pr.ref):
+        return None
     repo = load_config().repo_path(pr.ref.slug)
     merge._fetch(repo, pr.head_ref, max_age=60)
     ref = f"origin/{pr.head_ref}"
@@ -604,6 +822,12 @@ def post_submit(owner: str, repo: str, number: int, req: SubmitRequest) -> dict:
         done = submit.execute(github(), store(), pr, sub, work)
     except (GitHubError, git.GitError) as e:
         raise HTTPException(502, f"Stopped partway: {e}") from e
+    # Refetch now, past the usual refresh interval: the submit just resolved threads and
+    # moved the branch, and every page should show that, not the PR as it was before.
+    try:
+        store().put_pr(fetch_pull_request(github(), ref))
+    except GitHubError:
+        pass  # the review is posted; the next refresh catches up
     return {"done": done}
 
 
@@ -620,12 +844,16 @@ def post_open(owner: str, repo: str, number: int, req: OpenRequest) -> dict:
     """Open your checkout of the PR branch (creating one if you have none) as the
     project, at the file and line. Triage and Fix open the same place."""
     ref = _ref(owner, repo, number)
+    _need_clone(ref)
     pr = _load_pr(ref)
     cfg = load_config()
+    had_checkout = _work_path(pr) is not None
     try:
         root = fixwork.work_worktree(cfg, pr).resolve()
     except (LookupError, git.GitError) as e:
         raise HTTPException(400, str(e)) from e
+    if not had_checkout and pr.ref.slug in cfg.repos:
+        _start_installs(cfg, pr)  # a new checkout starts its installs, as Check out branch does
     target = (root / req.path).resolve() if req.path else None
     if target is not None and not target.is_relative_to(root):
         raise HTTPException(400, "Path is outside the checkout")
@@ -634,6 +862,21 @@ def post_open(owner: str, repo: str, number: int, req: OpenRequest) -> dict:
     except EditorError as e:
         raise HTTPException(400, str(e)) from e
     return {"argv": argv, "root": str(root)}
+
+
+@app.post(PR + "/work/reveal")
+def post_work_reveal(owner: str, repo: str, number: int) -> dict:
+    """Show your checkout of the PR branch in the file manager (Finder on macOS)."""
+    pr = _load_pr(_ref(owner, repo, number))
+    path = _work_path(pr)
+    if path is None:
+        raise HTTPException(404, "The branch isn't checked out yet.")
+    opener = {"darwin": ["open"], "win32": ["explorer"]}.get(sys.platform, ["xdg-open"])
+    try:
+        subprocess.Popen([*opener, str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        raise HTTPException(500, f"Couldn't open the folder: {e}") from e
+    return {"path": str(path)}
 
 
 # Storage cleanup
@@ -668,9 +911,12 @@ def _merge_view(s: merge.MergeSession | None) -> MergeView:
     return MergeView(session=s, options={cid: merge.options_for(c) for cid, c in s.conflicts.items()})
 
 
-def _pr_cfg(owner: str, repo: str, number: int):
+def _pr_cfg(owner: str, repo: str, number: int, need_clone: bool = True):
+    """Settings and the PR; by default 409 when there's no clone yet. Reading a merge or
+    CI session, and the CI steps that only talk to GitHub, don't need one."""
     ref = _ref(owner, repo, number)
-    _repo_path(ref)
+    if need_clone:
+        _need_clone(ref)
     return load_config(), _load_pr(ref)
 
 
@@ -702,7 +948,7 @@ def post_merge_remote_sync(owner: str, repo: str, number: int, req: ConfirmReque
 
 @app.get(PR + "/merge")
 def get_merge(owner: str, repo: str, number: int) -> MergeView:
-    cfg, pr = _pr_cfg(owner, repo, number)
+    cfg, pr = _pr_cfg(owner, repo, number, need_clone=False)
     return _merge_view(merge.load_current(cfg, pr))
 
 
@@ -889,7 +1135,8 @@ class CIView(BaseModel):
 
 def _ci_analyze(cfg, pr: PullRequest):
     try:
-        changed = [f.path for f in git.changed_files(cfg.repo_path(pr.ref.slug), pr.base_oid, pr.head_oid)]
+        changed = [f.path for f in git.changed_files(cfg.repo_path(pr.ref.slug), pr.base_oid, pr.head_oid)] \
+            if workspace.needed(cfg, pr.ref.slug) is None else []
     except git.GitError:
         changed = []
     return ci_ai.analyze(cfg.llm, pr.title, changed, pr.ref.slug)
@@ -904,19 +1151,19 @@ def get_ci_status(owner: str, repo: str, number: int, fresh: bool = False) -> di
 
 @app.get(PR + "/ci")
 def get_ci(owner: str, repo: str, number: int) -> CIView:
-    cfg, pr = _pr_cfg(owner, repo, number)
+    cfg, pr = _pr_cfg(owner, repo, number, need_clone=False)
     return CIView(session=ci.load_current(cfg, pr))
 
 
 @app.post(PR + "/ci/start")
 def post_ci_start(owner: str, repo: str, number: int) -> CIView:
-    cfg, pr = _pr_cfg(owner, repo, number)
+    cfg, pr = _pr_cfg(owner, repo, number, need_clone=False)
     return CIView(session=_ci_call(ci.start, cfg, pr, github(), _ci_analyze(cfg, pr)))
 
 
 @app.post(PR + "/ci/reanalyze")
 def post_ci_reanalyze(owner: str, repo: str, number: int) -> CIView:
-    cfg, pr = _pr_cfg(owner, repo, number)
+    cfg, pr = _pr_cfg(owner, repo, number, need_clone=False)
     return CIView(session=_ci_call(ci.reanalyze, cfg, pr, github(), _ci_analyze(cfg, pr)))
 
 
@@ -928,7 +1175,7 @@ class FailurePatch(BaseModel):
 @app.patch(PR + "/ci/failures/{failure_id}")
 def patch_ci_failure(owner: str, repo: str, number: int, failure_id: str, req: FailurePatch) -> CIView:
     """Recategorize a failure, or mark it fixed by you, dismissed, or open again."""
-    cfg, pr = _pr_cfg(owner, repo, number)
+    cfg, pr = _pr_cfg(owner, repo, number, need_clone=False)
 
     def change(s: ci.CISession) -> None:
         f = s.failures.get(failure_id)
@@ -954,6 +1201,7 @@ def post_ci_fix(owner: str, repo: str, number: int, failure_id: str) -> CIView:
 
 class ApplyRequest(BaseModel):
     allow_conflicts: bool = False  # commit even if your edits would conflict with it
+    discard_edits: bool = False  # drop your uncommitted edits to the patch's files first
 
 
 @app.post(PR + "/ci/failures/{failure_id}/fix/apply")
@@ -973,7 +1221,7 @@ def post_ci_rerun(owner: str, repo: str, number: int, failure_id: str, req: Conf
     """Re-run a failed job on GitHub. Only after the user confirms."""
     if not req.confirm:
         raise HTTPException(400, "Re-running a job needs confirmation.")
-    cfg, pr = _pr_cfg(owner, repo, number)
+    cfg, pr = _pr_cfg(owner, repo, number, need_clone=False)
     return CIView(session=_ci_call(ci.rerun, cfg, pr, github(), failure_id))
 
 
@@ -987,7 +1235,7 @@ def post_ci_push(owner: str, repo: str, number: int, req: ConfirmRequest) -> CIV
 
 @app.delete(PR + "/ci")
 def delete_ci(owner: str, repo: str, number: int) -> CIView:
-    cfg, pr = _pr_cfg(owner, repo, number)
+    cfg, pr = _pr_cfg(owner, repo, number, need_clone=False)
     ci.discard(cfg, pr)
     return CIView(session=None)
 
@@ -1055,7 +1303,41 @@ def get_config() -> dict:
         "default_editor": cfg.default_editor,
         "model": cfg.llm.model,
         "jira_project": cfg.jira.project if cfg.jira else None,
+        # The trackers Plan can file a follow-up issue in, the chosen one first.
+        "issue_trackers": _issue_trackers(cfg),
     }
+
+
+class RevealRequest(BaseModel):
+    location: Literal["workspace", "storage", "settings"]
+
+
+@app.post("/api/settings/reveal")
+def post_settings_reveal(req: RevealRequest) -> dict:
+    """Show one of reviewr's locations in the file manager (Finder on macOS)."""
+    cfg = load_config()
+    path = {"workspace": cfg.workspace_dir, "storage": cfg.data_dir, "settings": settings_path()}[req.location]
+    if not path.exists():
+        raise HTTPException(404, f"{collapse_path(path)} doesn't exist yet.")
+    opener = {"darwin": ["open", "-R"] if path.is_file() else ["open"], "win32": ["explorer"]}.get(sys.platform, ["xdg-open"])
+    try:
+        subprocess.Popen([*opener, str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        raise HTTPException(500, f"Couldn't open the folder: {e}") from e
+    return {"path": collapse_path(path)}
+
+
+class EditorRequest(BaseModel):
+    editor: str
+
+
+@app.put("/api/config/editor")
+def put_editor(req: EditorRequest) -> dict:
+    """Choose the editor files open in (Settings → Editors)."""
+    if req.editor not in load_config().editors:
+        raise HTTPException(400, f"Unknown editor {req.editor!r}. Add it under Settings → Editors first.")
+    update_config(lambda c: setattr(c, "default_editor", req.editor))
+    return get_config()
 
 
 def _ant_profiles() -> list[str]:
@@ -1124,13 +1406,29 @@ def get_settings() -> dict:
         "guidance": {
             step: {"label": guidance.STEP_LABELS[step], "builtin": guidance.builtin(step)} for step in GUIDANCE_STEPS
         },
-        "settings_path": str(settings_path()),
+        "settings_path": collapse_path(settings_path()),
+        # Whether each editor's command is on PATH (opening fails without it).
+        "editors_found": {name: bool(argv) and shutil.which(argv[0]) is not None for name, argv in cfg.editors.items()},
     }
 
 
 @app.put("/api/settings/config")
-def put_settings_config(cfg: Config) -> dict:
-    """Save the settings. The whole configuration is sent; it's validated first."""
+def put_settings_config(body: Annotated[dict, Body()]) -> dict:
+    """Save the settings. The whole configuration is sent; it's validated first.
+
+    Clones written as ${WORKSPACE}/… stay where they are when the workspace folder
+    changes: they're read against the folder that was saved, then written relative to
+    the new one only if they're inside it."""
+    old_workspace = load_config().workspace_dir
+    repos = body.get("repos")
+    if isinstance(repos, dict):
+        for repo in repos.values():
+            if isinstance(repo, dict) and isinstance(repo.get("path"), str):
+                repo["path"] = str(expand_path(repo["path"], old_workspace))
+    try:
+        cfg = Config.model_validate(body)
+    except ValidationError as e:
+        raise HTTPException(422, e.errors(include_url=False, include_context=False)) from e
     save_config(cfg)
     return get_settings()
 
@@ -1169,6 +1467,15 @@ def _codex_status() -> dict:
     return {"installed": True, "status": out[0] if out and proc.returncode == 0 else None}
 
 
+def _issue_trackers(cfg: Config) -> list[dict]:
+    out = []
+    if cfg.jira:
+        out.append({"id": "jira", "label": "Jira", "target": cfg.jira.project})
+    if cfg.github_issues:
+        out.append({"id": "github", "label": "GitHub Issues", "target": cfg.github_issues.repo})
+    return sorted(out, key=lambda t: t["id"] != cfg.issue_tracker)
+
+
 def _jira_status(cfg) -> dict:
     if not cfg.jira:
         return {"configured": False}
@@ -1186,6 +1493,16 @@ def _jira_status(cfg) -> dict:
 _UI_DIST = Path(os.environ.get("REVIEWR_UI_DIST", Path(__file__).resolve().parents[2] / "frontend" / "dist"))
 if _UI_DIST.is_dir():
     app.mount("/", StaticFiles(directory=_UI_DIST, html=True), name="ui")
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(request, exc: Exception):
+    """An unexpected error: logged with its traceback, and its message sent to the page,
+    so the page can say what failed instead of only "500"."""
+    from fastapi.responses import JSONResponse
+
+    log.exception("%s %s failed", request.method, request.url.path)
+    return JSONResponse(status_code=500, content={"detail": f"{type(exc).__name__}: {exc}"})
 
 
 @app.middleware("http")

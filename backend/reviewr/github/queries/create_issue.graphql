@@ -1,0 +1,5 @@
+mutation CreateIssue($repoId: ID!, $title: String!, $body: String!, $labelIds: [ID!]) {
+  createIssue(input: { repositoryId: $repoId, title: $title, body: $body, labelIds: $labelIds }) {
+    issue { number url }
+  }
+}

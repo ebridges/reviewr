@@ -90,7 +90,7 @@ def _open(target: str, launch: bool) -> int:
                 update_config(lambda c: c.repos.__setitem__(ref.slug, RepoConfig(path=checkout.clone)))
                 print(f"Using {checkout.clone} as reviewr's clone of {ref.slug}.")
             else:
-                print(f"{ref.slug} isn't set up in reviewr yet; the app starts with workspace setup.")
+                print(f"{ref.slug} isn't set up in reviewr yet; use Clone and check out in the app's Workspace panel.")
     if launch:
         try:
             launcher.launch_app(launcher.pr_route(ref) if ref else None)
