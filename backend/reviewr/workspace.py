@@ -8,8 +8,10 @@ a list of steps you can watch; steps that don't depend on each other run at the 
   2. fetch     fetch the PR's base branch and head commit
   3. branch    a checkout of the PR branch (yours, or a worktree reviewr creates)
   4. node, python    the versions the repo asks for, found or installed   } in parallel
+               (skipped for a repo that doesn't use one: no package.json, say)
   5. detect    dependency installs and checks, from the files on the PR branch
-               (only for what the repo doesn't have configured yet)
+               (only for what the repo doesn't have configured yet; configured
+               installs follow a Python version the branch pins)
   6. install:<name>  each dependency install, from the branch's lockfiles  } in parallel
 
 The session is kept in <data_dir>/setup/<owner>__<repo>.json so the page survives a
@@ -164,9 +166,10 @@ class Runner:
     def run(self) -> None:
         try:
             self._run()
-            self.s.status = "failed" if any(st.status == "failed" for st in self.s.steps) else "done"
-            if self.s.status == "failed":
-                self.s.error = "Some steps failed. Fix what they report, then run setup again."
+            failed = [st.title for st in self.s.steps if st.status == "failed"]
+            self.s.status = "failed" if failed else "done"
+            if failed:
+                self.s.error = f"Failed: {'; '.join(failed)}. Fix what {'it reports' if len(failed) == 1 else 'they report'}, then run setup again."
         except Exception as e:  # shown on the setup page
             log.exception("Workspace setup for %s failed", self.slug)
             self.s.status, self.s.error = "failed", str(e) or type(e).__name__
@@ -186,35 +189,49 @@ class Runner:
         work = fixwork.work_worktree(cfg, self.pr)
         self.set("branch", "done", str(work))
         read = envs.commit_reader(clone, self.pr.head_oid)
+        files = subprocess.run(["git", "-C", str(clone), "ls-tree", "-r", "--name-only", self.pr.head_oid],
+                               capture_output=True, text=True, check=True).stdout.splitlines()
+        repo = load_config().repos[self.slug]
 
+        # Only the toolchains the repo uses: a repo without JavaScript doesn't need Node.
         with ThreadPoolExecutor(max_workers=2) as pool:
-            node_f = pool.submit(self._toolchain, "node", read)
-            py_f = pool.submit(self._toolchain, "python", read)
+            node_f = pool.submit(self._toolchain, "node", read, detect.uses_node(files, read, repo.envs))
+            py_f = pool.submit(self._toolchain, "python", read, detect.uses_python(files, read, repo.envs))
             node, python = node_f.result(), py_f.result()
 
         self.set("detect", "running")
-        repo = load_config().repos[self.slug]
-        files = subprocess.run(["git", "-C", str(clone), "ls-tree", "-r", "--name-only", self.pr.head_oid],
-                               capture_output=True, text=True, check=True).stdout.splitlines()
-        found_envs, notes = detect.detect_envs(files, read, python.version if python.ok else None)
+        py_version = python.version if python and python.ok else None
+        found_envs, notes = detect.detect_envs(files, read, py_version)
         new_envs = repo.envs or found_envs
         new_checks = repo.checks or detect.detect_checks(new_envs, files, read)
+        # Installs saved by an earlier setup keep the Python version they were made with.
+        # When the repo now pins one, follow it (e.g. a .python-version added since).
+        repinned: list[str] = []
+        if repo.envs and py_version and python.requested:
+            for e in repo.envs:
+                if detect.with_python(e, py_version) != e:
+                    repinned.append(e.name)
 
         def record(c: Config) -> None:
             r = c.repos[self.slug]
             if not r.envs:
                 r.envs = found_envs
+            elif repinned:
+                r.envs = [detect.with_python(e, py_version) for e in r.envs]
             if not r.checks:
                 r.checks = new_checks
-            r.toolchain = {t.name: t.version for t in (node, python) if t.version}
-            if node.ok and node.bin_dir:
+            r.toolchain = {t.name: t.version for t in (node, python) if t and t.version}
+            if node and node.ok and node.bin_dir:
                 r.path_prepend = [node.bin_dir, *[p for p in r.path_prepend if p != node.bin_dir and "/node" not in p]]
 
         update_config(record)
         parts = []
         parts.append(("Using your configured installs: " if repo.envs else "Installs: ") + (", ".join(e.name for e in new_envs) or "none found"))
         parts.append(("Using your configured checks: " if repo.checks else "Checks: ") + (", ".join(c.name for c in new_checks) or "none found"))
-        self.set("detect", "warning" if notes else "done", ". ".join(parts) + ("\n" + "\n".join(notes) if notes else ""))
+        lines = [". ".join(parts)]
+        if repinned:  # information, not a warning
+            lines.append(f"{', '.join(repinned)} now use{'s' if len(repinned) == 1 else ''} Python {py_version}, as {python.source} asks.")
+        self.set("detect", "warning" if notes else "done", "\n".join([*lines, *notes]))
 
         cfg = load_config()
         with self._m:
@@ -271,13 +288,13 @@ class Runner:
         git.ensure_commits(clone, self.pr.base_oid, self.pr.head_oid)
         self.set("fetch", "done", f"{self.pr.base_ref} and {self.pr.head_oid[:10]}")
 
-    def _toolchain(self, name: str, read) -> toolchains.Toolchain:
+    def _toolchain(self, name: str, read, needed: bool) -> toolchains.Toolchain | None:
+        if not needed:
+            what = "package.json or Node version file" if name == "node" else "Python project, requirements or version file"
+            self.set(name, "skipped", f"Not needed: the branch has no {what}.")
+            return None
         self.set(name, "running")
         t = toolchains.resolve_node(read) if name == "node" else toolchains.resolve_python(read)
-        if t.requested is None and t.version is None and t.ok is False and name == "node":
-            # A repo with no JavaScript doesn't need Node.
-            self.set(name, "skipped", t.note)
-            return t
         asked = f"{t.requested} (from {t.source})" if t.requested else "not pinned"
         if t.ok:
             detail = f"Asked for: {asked}. Using {t.version}" + (f" at {t.bin_dir}" if t.bin_dir else "") + "."

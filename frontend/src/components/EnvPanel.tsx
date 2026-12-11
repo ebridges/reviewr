@@ -3,7 +3,7 @@ import type { EnvStatus, SetupStep } from "../api";
 import {
   AlertCircleIcon, CheckCircleIcon, DashedCircleIcon, LinkIcon, LogIcon, MinusIcon, PackageIcon, RetryIcon, XCircleIcon,
 } from "./Icons";
-import { isInstallStep, type Workspace } from "./useWorkspace";
+import { failureShownAsDependency, isInstallStep, type Workspace } from "./useWorkspace";
 
 /** "node (desktop)" -> ["node", "desktop"]; "python" -> ["python", ""]. */
 function splitName(name: string): [string, string] {
@@ -98,7 +98,9 @@ function EnvState({ env, checkedOut }: { env: EnvStatus; checkedOut: boolean }) 
 export function SetupSection({ ws }: { ws: Workspace }) {
   const s = ws.setupSession;
   if (!s) return null;
-  const steps = s.steps.filter((st) => !isInstallStep(st));
+  // Installs are listed under Dependencies, except a failed one that isn't shown there.
+  const steps = s.steps.filter((st) =>
+    !isInstallStep(st) || (st.status === "failed" && !failureShownAsDependency(st, ws.envs, ws.checkedOut)));
   const failed = s.status === "failed" && !ws.setupRunning;
   return (
     <section className="ws-section ws-setup" aria-labelledby="ws-setup">

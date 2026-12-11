@@ -115,6 +115,100 @@ def test_setup_uses_an_existing_clone_and_checks_out_the_branch(tmp_path: Path):
     assert workspace.load(cfg, "acme/app").status == "done"
 
 
+def test_which_toolchains_a_repo_uses():
+    assert not detect.uses_node(["requirements.txt", "notes.md"], _reader({}))
+    assert detect.uses_node(["web/package.json"], _reader({}))
+    assert detect.uses_node([".tool-versions"], _reader({".tool-versions": "nodejs 22.1.0\n"}))
+    assert not detect.uses_node(["vendor/node_modules/x/package.json"], _reader({}))  # a dependency's, not the repo's
+    assert detect.uses_python(["tools/requirements-dev.txt"], _reader({}))
+    assert detect.uses_python([".python-version"], _reader({}))
+    assert not detect.uses_python(["package.json", "app.py"], _reader({}))
+    # A configured install says so too, whatever the files.
+    venv = detect.EnvConfig(name="python", files=[], install=[], provides={".venv": ".venv"})
+    assert detect.uses_python([], _reader({}), [venv]) and not detect.uses_node([], _reader({}), [venv])
+
+
+def test_with_python_changes_the_version_not_interpreter_paths():
+    env = detect.EnvConfig(name="python", files=["requirements.txt"], provides={".venv": ".venv"}, install=[
+        ["uv", "venv", "--python", "3.11.15", ".venv"],
+        ["uv", "pip", "install", "--python", ".venv/bin/python", "-r", "requirements.txt"],
+    ])
+    out = detect.with_python(env, "3.13.2")
+    assert out.install == [["uv", "venv", "--python", "3.13.2", ".venv"],
+                           ["uv", "pip", "install", "--python", ".venv/bin/python", "-r", "requirements.txt"]]
+    assert detect.with_python(out, "3.13.2") == out
+
+
+def _python_only_pr(tmp_path: Path) -> tuple[Path, PullRequest]:
+    """A clone whose PR branch has requirements.txt and .python-version 3.13, and no JavaScript."""
+    clone = tmp_path / "Projects" / "acme" / "app"
+    base, _ = _clone(clone, "acme/app")
+    _git(clone, "checkout", "-q", "feature")
+    (clone / "requirements.txt").write_text("pyyaml\n")
+    (clone / ".python-version").write_text("3.13\n")
+    _git(clone, "add", ".")
+    _git(clone, "commit", "-qm", "python")
+    head = _git(clone, "rev-parse", "HEAD")
+    _git(clone, "checkout", "-q", "main")
+    pr = PullRequest(ref=PRRef(owner="acme", repo="app", number=7), node_id="n", title="t", url="u", author="a",
+                     base_ref="main", head_ref="feature", base_oid=base, head_oid=head, threads=[], reviews=[],
+                     issue_comments=[], fetched_at=datetime.now(UTC))
+    return clone, pr
+
+
+def _fake_python(monkeypatch, version="3.13.2"):
+    from reviewr import envs
+
+    monkeypatch.setattr(toolchains, "resolve_python", lambda read: toolchains.Toolchain(
+        "python", *toolchains.python_request(read), version, None))
+    monkeypatch.setattr(toolchains, "resolve_node", lambda read: (_ for _ in ()).throw(AssertionError("Node resolved")))
+    installed = []
+    monkeypatch.setattr(envs, "ensure", lambda cfg, slug, env, read, user=None: installed.append(env) or Path("/x"))
+    return installed
+
+
+def test_setup_skips_node_and_follows_a_newly_pinned_python(tmp_path: Path, monkeypatch):
+    """A Python-only repo set up before it pinned a version: Node isn't resolved, and the
+    saved install moves to the version .python-version asks for."""
+    from reviewr.config import EnvConfig, RepoConfig
+
+    clone, pr = _python_only_pr(tmp_path)
+    old = EnvConfig(name="python", files=["requirements.txt"], provides={".venv": ".venv"}, install=[
+        ["uv", "venv", "--python", "3.11.15", ".venv"], ["uv", "pip", "install", "--python", ".venv/bin/python", "-r", "requirements.txt"]])
+    save_config(Config(workspace_dir=tmp_path / "Projects", data_dir=tmp_path / "data",
+                       repos={"acme/app": RepoConfig(path=clone, envs=[old], toolchain={"node": "26.13.1", "python": "3.11.15"})}))
+    installed = _fake_python(monkeypatch)
+
+    runner = workspace.Runner(load_config(), pr)
+    runner.run()
+    steps = {st.id: st for st in runner.s.steps}
+    assert runner.s.status == "done", runner.s
+    assert steps["node"].status == "skipped" and "package.json" in steps["node"].detail
+    assert steps["python"].status == "done" and ".python-version" in steps["python"].detail
+    assert steps["detect"].status == "done" and "now uses Python 3.13.2, as .python-version asks" in steps["detect"].detail
+    repo = load_config().repos["acme/app"]
+    assert repo.envs[0].install[0] == ["uv", "venv", "--python", "3.13.2", ".venv"]
+    assert repo.toolchain == {"python": "3.13.2"}
+    assert installed[0].install[0][3] == "3.13.2"  # the install ran with the new version
+
+
+def test_setup_names_the_failed_step(tmp_path: Path, monkeypatch):
+    from reviewr import envs
+
+    _clone_path, pr = _python_only_pr(tmp_path)
+    save_config(Config(workspace_dir=tmp_path / "Projects", data_dir=tmp_path / "data"))
+    _fake_python(monkeypatch)
+
+    def fail(cfg, slug, env, read, user=None):
+        raise envs.EnvError(f"Installing {env.name} failed (exit 1).")
+
+    monkeypatch.setattr(envs, "ensure", fail)
+    runner = workspace.Runner(load_config(), pr)
+    runner.run()
+    assert runner.s.status == "failed"
+    assert runner.s.error == "Failed: Install python dependencies. Fix what it reports, then run setup again."
+
+
 # The PR's pages without a clone
 
 def test_pages_work_without_a_clone_and_clone_actions_say_to_set_up(tmp_path: Path, monkeypatch):
