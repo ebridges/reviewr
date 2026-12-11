@@ -2,8 +2,8 @@
 CLI, signed in with `codex login`).
 
 The choice applies to every AI step: decision suggestions, reply drafts, work-item
-planning, patch checks, and the coding agent. It's part of the settings (ai.provider);
-the Claude / Codex switch in the header and Settings both change it.
+planning, patch checks, and the coding agent. It's part of the settings (ai.provider),
+chosen in Settings → AI.
 """
 
 from __future__ import annotations

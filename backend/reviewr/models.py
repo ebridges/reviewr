@@ -152,3 +152,6 @@ class StaleTrace(BaseModel):
     current_snippet: str
     snippet_start_original: int
     snippet_start_current: int
+    # The diff hunk since the comment that contains the commented line ("" when that
+    # line wasn't changed): what Triage shows as "Code then → now".
+    diff: str = ""

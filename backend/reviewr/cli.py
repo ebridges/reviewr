@@ -4,6 +4,7 @@
     reviewr open [FOLDER | PR]    open the app on the PR for the folder's branch (default: .)
     reviewr serve                 start the API on 127.0.0.1:8765
     reviewr fetch <PR URL>        fetch a PR into the cache and print a summary
+    reviewr doctor                check git, the GitHub sign-in and the AI provider
 """
 
 from __future__ import annotations
@@ -29,7 +30,13 @@ def main() -> None:
     serve.add_argument("--reload", action="store_true")
     fetch = sub.add_parser("fetch")
     fetch.add_argument("pr", help="PR URL or owner/repo#N")
+    sub.add_parser("doctor", help="check git, the GitHub sign-in and the AI provider, and say how to fix each")
     args = parser.parse_args()
+
+    if args.cmd == "doctor":
+        from reviewr import prereqs
+
+        sys.exit(prereqs.doctor())
 
     if args.cmd in (None, "open"):
         logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
@@ -95,7 +102,7 @@ def _open(target: str, launch: bool) -> int:
                 update_config(lambda c: c.repos.__setitem__(ref.slug, RepoConfig(path=checkout.clone)))
                 print(f"Using {checkout.clone} as reviewr's clone of {ref.slug}.")
             else:
-                print(f"{ref.slug} isn't set up in reviewr yet; the app starts with workspace setup.")
+                print(f"{ref.slug} isn't set up in reviewr yet; use Clone and check out in the app's Workspace panel.")
     if launch:
         try:
             launcher.launch_app(launcher.pr_route(ref) if ref else None)

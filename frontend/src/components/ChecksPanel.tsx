@@ -1,7 +1,6 @@
 import { useState } from "react";
-import type { CheckRun, WorkItem } from "../api";
-import { useAIName } from "../lib";
-import { failedLabel } from "./ProposedFix";
+import type { CheckRun } from "../api";
+import { StatusDot } from "./Visual";
 
 const STATUS: Record<CheckRun["status"], { label: string; cls: string; mark: string }> = {
   passed: { label: "Passed", cls: "ok", mark: "✓" },
@@ -10,55 +9,13 @@ const STATUS: Record<CheckRun["status"], { label: string; cls: string; mark: str
   skipped: { label: "Skipped", cls: "", mark: "–" },
 };
 
-/** Lint and test results for a work item's changed files. */
-export function ChecksPanel({
-  item, onRun, running, onFixFailures,
-}: { item: WorkItem; onRun: () => void; running: boolean; onFixFailures?: (summary: string, label: string) => void }) {
-  const report = item.check_report;
-  const busy = running || item.checks_running;
-  const ai = useAIName();
-  const failures = report?.runs.filter((r) => r.status === "failed" || r.status === "error") ?? [];
-
-  return (
-    <section className="card stack-gap">
-      <div className="row-between">
-        <h2>Checks</h2>
-        <button className="btn sm" onClick={onRun} disabled={busy || item.status === "drafting"}>
-          {busy ? "Running…" : report ? "Run again" : "Run checks"}
-        </button>
-      </div>
-      <p className="muted small">
-        Lint and tests for the files this item changes, only, using the dependencies on this PR's branch. Tests are the
-        ones that import or are named after those files. End-to-end suites are never run here.
-      </p>
-      {busy && <p className="muted small">Running checks on {report?.scope.length ?? "the"} changed files…</p>}
-      {!report && !busy && <p className="muted small">Not run yet.</p>}
-      {report && (
-        <>
-          <div className="muted tiny">
-            {report.scope.length} changed file{report.scope.length === 1 ? "" : "s"} · {new Date(report.ran_at).toLocaleTimeString()}
-          </div>
-          {report.runs.map((r) => <CheckRow key={r.name} run={r} />)}
-          {report.runs.length === 0 && <p className="muted small">No checks are configured for this repository.</p>}
-          {failures.length > 0 && onFixFailures && (
-            <button className="btn sm" disabled={busy} onClick={() => onFixFailures(
-              failures.map((f) => `${f.name} ${f.status === "error" ? "couldn't run" : "failed"}:\n${f.output.slice(-1500)}`).join("\n\n"),
-              failedLabel(failures.map((f) => f.name)),
-            )}>
-              Ask {ai} to fix {failures.length === 1 ? "it" : "these"}
-            </button>
-          )}
-        </>
-      )}
-    </section>
-  );
-}
-
 export function CheckRow({ run }: { run: CheckRun }) {
   const [open, setOpen] = useState(false);
   const s = STATUS[run.status];
+  // Tests are node ids ("tests/test_a.py::test_x") when chosen by line, else files.
+  const byLine = run.tests.some((t) => t.includes("::"));
   const detail = run.kind === "test"
-    ? run.tests.length ? `${run.tests.length} test file${run.tests.length === 1 ? "" : "s"}` : ""
+    ? run.tests.length ? `${run.tests.length} ${byLine ? "test" : "test file"}${run.tests.length === 1 ? "" : "s"}` : ""
     : run.files.length ? `${run.files.length} file${run.files.length === 1 ? "" : "s"}` : "";
   return (
     <div className="check-run">
@@ -68,6 +25,16 @@ export function CheckRow({ run }: { run: CheckRun }) {
         {detail && <span className="muted tiny">{detail}{run.duration_s ? ` · ${run.duration_s}s` : ""}</span>}
       </div>
       {run.reason && <div className="muted tiny">{run.reason}</div>}
+      {run.selection && run.selection !== run.reason && <div className="muted tiny">{run.selection}</div>}
+      {/* Untested lines need you: amber, whatever the tests that did run say. */}
+      {!!run.uncovered_lines && (
+        <StatusDot health={{
+          tone: "warn",
+          label: run.uncovered_lines === run.changed_lines
+            ? "No tests cover these changes"
+            : `No tests cover ${run.uncovered_lines} of ${run.changed_lines} changed lines`,
+        }} />
+      )}
       {(run.output || run.tests.length > 0) && (
         <button className="link tiny" onClick={() => setOpen(!open)}>{open ? "Hide details" : "Details"}</button>
       )}

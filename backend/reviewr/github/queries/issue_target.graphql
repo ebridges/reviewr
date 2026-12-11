@@ -1,0 +1,9 @@
+# The repository a follow-up issue goes to, and its labels (to turn names into IDs).
+query IssueTarget($owner: String!, $repo: String!) {
+  repository(owner: $owner, name: $repo) {
+    id
+    hasIssuesEnabled
+    labels(first: 100) { nodes { id name } }
+  }
+  rateLimit { cost remaining resetAt }
+}

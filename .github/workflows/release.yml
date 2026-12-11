@@ -52,6 +52,14 @@ jobs:
           uv sync
           uv run pytest -q
 
+      # The Liquid Glass icon (desktop/build/AppIcon.icon) compiles only with Xcode 26's
+      # actool. Use the newest Xcode 26 the runner has; without one the app keeps the flat icon.
+      - name: Select Xcode 26
+        run: |
+          xcode="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+
       - name: Build the app
         run: ./scripts/package.sh
 
@@ -76,16 +84,22 @@ jobs:
 
           ### Install
 
-          Download the `.dmg` (Apple Silicon Macs) and drag reviewr to Applications. The app
-          isn't signed with an Apple Developer ID, so macOS blocks the first open. Clear the
-          download quarantine once:
+          On an Apple Silicon Mac:
+
+          ```bash
+          curl -fsSL https://raw.githubusercontent.com/ebridges/reviewr/main/scripts/install.sh | sh
+          ```
+
+          Or download the `.dmg` and drag reviewr to Applications. The app isn't signed with
+          an Apple Developer ID, so macOS blocks the first open of a browser download. Clear
+          the quarantine once:
 
           ```bash
           xattr -dr com.apple.quarantine /Applications/reviewr.app
           ```
 
-          Then put your config in `~/.config/reviewr/` (`config.toml`, and `.env` with
-          `ANTHROPIC_API_KEY`). See the README for details.
+          reviewr's first page lists anything still missing (git, a GitHub sign-in, an AI
+          provider) with the command that fixes it. See the README for details.
           EOF
 
       - name: Create the release

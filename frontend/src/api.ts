@@ -60,12 +60,20 @@ export interface Suggestion {
   stale_verdict: StaleVerdict | null;
 }
 
-export interface ThreadDecision { decision: Decision; note: string; reply: string; resolve: boolean; decided_at: string }
+export interface ThreadDecision { decision: Decision; note: string; reply: string; resolve: boolean; decided_at: string; posted_reply?: string | null }
+
+export interface SubmittedCommit { sha: string; title: string; threads: number }
+export interface SubmittedReview {
+  submitted_at: string; review_url: string; branch: string; pushed: number; replies: number; resolved: number;
+  by_decision: Record<string, number>; rerequested: string[]; commits: SubmittedCommit[]; summary: string;
+}
+export interface SubmittedPR { ref: PRRef; title: string; url: string; head_ref: string; last: SubmittedReview; reviews: number }
 
 export interface ThreadCheck { addressed: boolean; note: string }
 
 export interface WorkItem {
   id: number;
+  submitted?: boolean; // committed and posted in an earlier review
   title: string;
   thread_ids: string[];
   mode: "agent" | "me";
@@ -76,8 +84,17 @@ export interface WorkItem {
   edit_conflicts: string[];
   error: string | null;
   agent_log: string;
+  /** The agent's final "what I changed" reply; agent_log also has its narration while working. */
+  agent_summary?: string;
+  /** What the agent wasn't sure about or couldn't check: shown on Fix, never committed. */
+  agent_notes?: string;
+  /** Set by "Adjust in editor": the agent's draft that went into your checkout, to go back to. */
+  adjusted_from?: { patch: string } | null;
   instruction: string;
   prompt: string | null;
+  /** The prompt the current patch was drafted from; null without a patch, or for older items. */
+  drafted_prompt: string | null;
+  drafted_inputs: Record<string, unknown> | null;
   check_report: CheckReport | null;
   checks_running: boolean;
   proposed_fix: ProposedFixData | null;
@@ -93,11 +110,18 @@ export interface CheckRun {
   tests: string[];
   output: string;
   duration_s: number;
+  /** How the tests were chosen, e.g. "3 tests run the changed lines". */
+  selection?: string;
+  /** Changed lines no test runs, of those considered (tests chosen by line). */
+  uncovered_lines?: number;
+  changed_lines?: number;
 }
 
 export interface CheckReport { ran_at: string; scope: string[]; runs: CheckRun[] }
 
-export interface JiraIssue { key: string; url: string; thread_ids: string[] }
+export type IssueTrackerId = "jira" | "github";
+/** A follow-up issue filed for deferred threads (ReviewState.jira_issues, named from when Jira was the only tracker). */
+export interface JiraIssue { key: string; url: string; thread_ids: string[]; tracker?: IssueTrackerId }
 
 export interface CleanupItem { path: string; label?: string; size_mb?: number; reason: string; pr?: string }
 export interface CleanupView {
@@ -108,6 +132,8 @@ export interface CleanupView {
     worktrees_keep: CleanupItem[];
     open_prs: string[];
     unknown_prs: string[];
+    /** "owner/repo#1: why": PRs whose clone couldn't be read; nothing of theirs is removed. */
+    skipped?: string[];
   };
   remove_mb: number;
   keep_mb: number;
@@ -125,15 +151,21 @@ export interface WorkStatus {
   uncommitted?: string[];
 }
 
-export interface EnvStatus { name: string; key: string; status: "ready" | "missing" | "installing" | "failed"; path: string; log_tail: string }
+export interface EnvStatus {
+  name: string; key: string; status: "ready" | "missing" | "installing" | "failed"; path: string; log_tail: string;
+  /** Another PR with the same lockfiles has used this install too. */
+  shared?: boolean;
+}
 
 export interface ReviewState {
   suggestions: Record<string, Suggestion>;
+  suggested_at: string | null;
   decisions: Record<string, ThreadDecision>;
   plan: WorkItem[];
   jira_issues: JiraIssue[];
   summary: string | null;
   submitted_at: string | null;
+  submissions: SubmittedReview[];
 }
 
 export interface PRView { pr: PullRequest; state: ReviewState }
@@ -150,6 +182,8 @@ export interface StaleTrace {
   current_snippet: string;
   snippet_start_original: number;
   snippet_start_current: number;
+  /** The hunk since the comment that changed the commented line, from its @@ header. */
+  diff: string;
 }
 
 export interface Submission {
@@ -182,6 +216,8 @@ export interface ConfigData {
   llm: { model: string; effort: string };
   ai: { provider: "claude" | "codex"; codex_model: string | null; claude_auth: "ant" | "api_key" };
   jira: { base_url: string; project: string; issue_type: string; email: string | null } | null;
+  github_issues: { repo: string | null; labels: string[] } | null;
+  issue_tracker: IssueTrackerId | null;
   guidance: Record<string, string>;
   data_dir: string;
 }
@@ -198,6 +234,8 @@ export interface Settings {
   jira: { configured: boolean; base_url?: string; project?: string; issue_type?: string; user?: string; error?: string };
   guidance: Record<string, { label: string; builtin: string }>;
   settings_path: string;
+  /** Whether each editor's command is on PATH. */
+  editors_found: Record<string, boolean>;
 }
 
 // Workspace setup (backend/reviewr/workspace.py)
@@ -209,7 +247,11 @@ export interface SetupSession {
 }
 export interface SetupView { needed: string | null; running: boolean; workspace_dir: string; session: SetupSession | null }
 
-export interface AppConfig { editors: string[]; default_editor: string; model: string; jira_project: string | null }
+export interface AppConfig {
+  editors: string[]; default_editor: string; model: string; jira_project: string | null;
+  /** Trackers Plan can file in, the chosen one first. `target`: the Jira project, or the GitHub repository (null: the PR's own). */
+  issue_trackers: { id: IssueTrackerId; label: string; target: string | null }[];
+}
 
 export function parsePrRef(text: string): PRRef | null {
   const m =
@@ -389,13 +431,33 @@ const send = (method: string, body?: unknown): RequestInit => ({
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 
+export interface PrereqCheck {
+  id: "git" | "github" | "ai";
+  label: string;
+  ok: boolean;
+  detail: string;
+  /** A command that fixes it. */
+  fix: string | null;
+  /** The Settings section that fixes it. */
+  settings: string | null;
+}
+
+export interface Prereqs {
+  ready: boolean;
+  checks: PrereqCheck[];
+}
+
 export const api = {
   prs: (which: "mine" | "review") => call<PRSummary[]>(`/api/prs?which=${which}`),
+  submitted: () => call<SubmittedPR[]>("/api/submitted"),
   setStatus: (r: PRRef, nodeId: string, status: "draft" | "ready" | "closed") =>
     call<{ state: string; is_draft?: boolean }>(`${base(r)}/status`, send("POST", { node_id: nodeId, status })),
   pr: (r: PRRef, refresh = false) => call<PRView>(`${base(r)}?refresh=${refresh}`),
   suggest: (r: PRRef, force = false) => call<ReviewState>(`${base(r)}/suggest?force=${force}`, send("POST")),
   trace: (r: PRRef, threadId: string) => call<StaleTrace>(`${base(r)}/threads/${encodeURIComponent(threadId)}/trace`),
+  /** Fetches the commit a stale comment was written on, then traces again. */
+  traceFetch: (r: PRRef, threadId: string) =>
+    call<StaleTrace>(`${base(r)}/threads/${encodeURIComponent(threadId)}/trace/fetch`, send("POST")),
   decide: (r: PRRef, threadIds: string[], decision: Decision, note?: string) =>
     call<ReviewState>(`${base(r)}/decisions`, send("PUT", { thread_ids: threadIds, decision, note })),
   clearDecisions: (r: PRRef, threadIds: string[]) =>
@@ -407,26 +469,42 @@ export const api = {
   draftReplies: (r: PRRef, threadIds?: string[]) =>
     call<ReviewState>(`${base(r)}/replies/draft`, send("POST", { thread_ids: threadIds ?? null })),
   plan: (r: PRRef) => call<ReviewState>(`${base(r)}/plan`, send("POST")),
-  itemPrompt: (r: PRRef, id: number) => call<{ prompt: string; default: string; edited: boolean }>(`${base(r)}/plan/${id}/prompt`),
+  /** The work items in this order: the order they're committed in. */
+  planOrder: (r: PRRef, ids: number[]) => call<ReviewState>(`${base(r)}/plan/order`, send("PUT", { ids })),
+  /** Merges work items into the first of them: one commit. */
+  planMerge: (r: PRRef, ids: number[], title?: string) => call<ReviewState>(`${base(r)}/plan/merge`, send("POST", { ids, title })),
+  itemPrompt: (r: PRRef, id: number) => call<{ prompt: string; default: string; edited: boolean; changes: string[] }>(`${base(r)}/plan/${id}/prompt`),
   patchItem: (r: PRRef, id: number, patch: { mode?: string; title?: string; instruction?: string; prompt?: string; reset_prompt?: boolean }) =>
     call<ReviewState>(`${base(r)}/plan/${id}`, send("PATCH", patch)),
   itemAlreadyDone: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/already-done`, send("POST")),
   draftAll: (r: PRRef) => call<ReviewState>(`${base(r)}/plan/draft-all`, send("POST")),
   draft: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/draft`, send("POST")),
   applyUncommitted: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/apply-uncommitted`, send("POST")),
-  accept: (r: PRRef, id: number, message: string, allowConflicts = false) =>
-    call<ReviewState>(`${base(r)}/plan/${id}/accept`, send("POST", { message, allow_conflicts: allowConflicts })),
+  /** `discardEdits`: drop your uncommitted edits to the patch's files first (you chose the agent's version). */
+  accept: (r: PRRef, id: number, message: string, allowConflicts = false, discardEdits = false) =>
+    call<ReviewState>(`${base(r)}/plan/${id}/accept`, send("POST", { message, allow_conflicts: allowConflicts, discard_edits: discardEdits })),
+  /** Writes the agent's patch into your checkout as uncommitted edits; the item becomes yours. */
+  adjust: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/adjust`, send("POST")),
+  /** Undo "Adjust in editor"; 409 code "cant_unadjust" if you've edited those lines since. */
+  unadjust: (r: PRRef, id: number, opts: { keepFiles?: boolean; discardEdits?: boolean } = {}) =>
+    call<ReviewState>(`${base(r)}/plan/${id}/unadjust`, send("POST", { keep_files: !!opts.keepFiles, discard_edits: !!opts.discardEdits })),
   runChecks: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/checks`, send("POST")),
-  createJira: (r: PRRef, threadIds?: string[]) =>
-    call<ReviewState>(`${base(r)}/jira`, send("POST", { thread_ids: threadIds ?? null })),
+  createIssue: (r: PRRef, tracker: IssueTrackerId, threadIds?: string[]) =>
+    call<ReviewState>(`${base(r)}/issue`, send("POST", { tracker, thread_ids: threadIds ?? null })),
   config: () => call<AppConfig>("/api/config"),
+  setEditor: (editor: string) => call<AppConfig>("/api/config/editor", send("PUT", { editor })),
   ai: () => call<AIStatus>("/api/ai"),
   setAI: (provider: "claude" | "codex") => call<AIStatus>("/api/ai", send("PUT", { provider })),
   cleanupPlan: () => call<CleanupView>("/api/cleanup"),
   cleanup: () => call<{ done: string[]; freed_mb: number }>("/api/cleanup", send("POST", { confirm: true })),
   envs: (r: PRRef) => call<EnvStatus[]>(`${base(r)}/envs`),
-  installEnvs: (r: PRRef) => call<EnvStatus[]>(`${base(r)}/envs/install`, send("POST")),
+  /** Starts installs in the background; with `name`, only that one (e.g. a retry). */
+  installEnvs: (r: PRRef, name?: string) =>
+    call<EnvStatus[]>(`${base(r)}/envs/install${name ? `?name=${encodeURIComponent(name)}` : ""}`, send("POST")),
   work: (r: PRRef) => call<WorkStatus>(`${base(r)}/work`),
+  /** Checks out the PR branch without opening an editor, and starts its installs. */
+  checkout: (r: PRRef) => call<WorkStatus>(`${base(r)}/work/checkout`, send("POST")),
+  reveal: (r: PRRef) => call<{ path: string }>(`${base(r)}/work/reveal`, send("POST")),
   workDiff: (r: PRRef) => call<{ diff: string; worktree: string }>(`${base(r)}/work/diff`),
   ownFix: (r: PRRef, id: number, failure: string, label: string) =>
     call<ReviewState>(`${base(r)}/plan/${id}/fix`, send("POST", { failure, label })),
@@ -441,10 +519,14 @@ export const api = {
   open: (r: PRRef, opts: { path?: string; line?: number | null; editor: string }) =>
     call<{ argv: string[] }>(`${base(r)}/open`, send("POST", opts)),
   settings: () => call<Settings>("/api/settings"),
+  revealLocation: (location: "workspace" | "storage" | "settings") =>
+    call<{ path: string }>("/api/settings/reveal", send("POST", { location })),
   saveConfig: (cfg: ConfigData) => call<Settings>("/api/settings/config", send("PUT", cfg)),
   setSecret: (name: SecretName, value: string) => call<Settings>(`/api/settings/secrets/${name}`, send("PUT", { value })),
   deleteSecret: (name: SecretName) => call<Settings>(`/api/settings/secrets/${name}`, send("DELETE")),
   claudeLogin: () => call<Settings["claude"]>("/api/settings/claude/login", send("POST")),
+  /** What's still needed before a PR can be opened: git, GitHub and an AI provider. */
+  prereqs: () => call<Prereqs>("/api/setup"),
   setup: (r: PRRef) => call<SetupView>(`${base(r)}/setup`),
   startSetup: (r: PRRef) => call<SetupView>(`${base(r)}/setup`, send("POST")),
   mergeRemote: (r: PRRef) => call<RemoteStatus>(`${base(r)}/merge/remote`),

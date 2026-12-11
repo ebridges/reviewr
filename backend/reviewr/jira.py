@@ -26,7 +26,7 @@ def _auth(cfg: JiraConfig) -> tuple[str, str]:
     email = os.environ.get("JIRA_EMAIL") or cfg.email
     token = os.environ.get("JIRA_API_TOKEN") or secrets.get_secret(secrets.JIRA_API_TOKEN)
     if not email or not token:
-        raise JiraError("Add your Atlassian email and a Jira API token under Settings → Jira.")
+        raise JiraError("Add your Atlassian email and a Jira API token under Settings → Issue tracking.")
     return email, token
 
 

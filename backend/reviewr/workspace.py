@@ -30,7 +30,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from reviewr import detect, envs, fixwork, git, toolchains
-from reviewr.config import Config, RepoConfig, load_config, update_config
+from reviewr.config import Config, RepoConfig, collapse_path, load_config, update_config
 from reviewr.launch import github_slug
 from reviewr.models import PRRef, PullRequest
 
@@ -290,7 +290,7 @@ class Runner:
         sid = f"install:{env.name}"
         self.set(sid, "running")
         try:
-            d = envs.ensure(cfg, self.slug, env, read)
+            d = envs.ensure(cfg, self.slug, env, read, self.pr.ref.key)
         except envs.EnvError as e:
             st = next((x for x in envs.status(cfg, self.slug, read) if x.name == env.name), None)
             self.set(sid, "failed", str(e), st.log_tail if st else "")
@@ -315,6 +315,6 @@ def view(cfg: Config, ref: PRRef) -> dict:
     return {
         "needed": needed(cfg, ref.slug),
         "running": ref.slug in _running,
-        "workspace_dir": str(cfg.workspace_dir),
+        "workspace_dir": collapse_path(cfg.workspace_dir),
         "session": s.model_dump(mode="json") if s else None,
     }

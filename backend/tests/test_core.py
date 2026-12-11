@@ -135,6 +135,8 @@ def test_trace_stale_moved_and_edited(tmp_path: Path):
     edited = git.trace_stale(tmp_path, "a.py", base, 15, "HEAD")
     assert edited.status == "edited"
     assert "line 15 rewritten" in edited.current_snippet
+    assert edited.diff.startswith("@@ -11,") and "\n-line 15\n+line 15 rewritten" in edited.diff
+    assert moved.diff == ""
 
     run("rm", "-q", "a.py")
     run("commit", "-qm", "delete")
@@ -232,6 +234,25 @@ def test_env_installs_from_branch_lockfiles_and_links(tmp_path: Path):
     (wt / "app" / "deps.txt").write_text("a==2\n")
     second = envs.status(cfg, "o/r", envs.worktree_reader(wt))[0]
     assert second.key != first.key and second.status == "missing"
+
+
+def test_env_shared_when_another_pr_used_the_same_install(tmp_path: Path):
+    from reviewr import envs
+    from reviewr.config import Config, EnvConfig, RepoConfig
+
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    (wt / "lock").write_text("v1")
+    env = EnvConfig(name="js", files=["lock"], install=[["mkdir", "mods"]], provides={"node_modules": "mods"})
+    cfg = Config(repos={"o/r": RepoConfig(path=tmp_path, envs=[env])}, data_dir=tmp_path / "data")
+    read = envs.worktree_reader(wt)
+
+    envs.ensure(cfg, "o/r", env, read, "o/r#1")
+    assert envs.status(cfg, "o/r", read, "o/r#1")[0].shared is False  # only its own PR so far
+    envs.ensure(cfg, "o/r", env, read, "o/r#2")  # same lockfiles: reused, not reinstalled
+    assert envs.status(cfg, "o/r", read, "o/r#1")[0].shared is True
+    assert envs.status(cfg, "o/r", read, "o/r#2")[0].shared is True
+    assert envs.status(cfg, "o/r", read)[0].shared is False  # no PR given: unknown, so not claimed
 
 
 def test_seeded_install_clones_previous_env(tmp_path: Path):
@@ -469,3 +490,247 @@ def test_codex_structured_call(monkeypatch):
     monkeypatch.setattr(ai, "current", lambda: "codex")
     monkeypatch.setattr(client.subprocess, "run", fake_run)
     assert client.structured(LLMConfig(), "sys", "user", Answer, step="suggest").word == "fig"
+
+
+def test_plan_reorder_and_merge():
+    """Plan: drag to reorder (commit order), and merge selected items into one."""
+    from reviewr.state import ReviewState, WorkItem
+
+    s = ReviewState(plan=[
+        WorkItem(id=4, title="d", thread_ids=["T4"], status="committed"),
+        WorkItem(id=1, title="a", thread_ids=["T1"]),
+        WorkItem(id=2, title="b", thread_ids=["T2"], instruction="keep it small"),
+        WorkItem(id=3, title="c", thread_ids=["T3", "T1"]),
+    ])
+    s.reorder_plan([4, 3, 1, 2])
+    assert [w.id for w in s.plan] == [4, 3, 1, 2]
+    with pytest.raises(ValueError):
+        s.reorder_plan([1, 2])
+    # Committed items are pinned first: moving one, or putting a pending item ahead of it, is rejected.
+    for order in ([3, 4, 1, 2], [3, 1, 2, 4]):
+        with pytest.raises(ValueError, match="Committed"):
+            s.reorder_plan(order)
+    assert [w.id for w in s.plan] == [4, 3, 1, 2]
+
+    s.item(1).drafted_prompt = "old brief"  # a failed draft can leave a patch behind
+    merged = s.merge_items([1, 3])
+    assert merged.id == 3 and merged.title == "c" and merged.thread_ids == ["T3", "T1"]
+    assert [w.id for w in s.plan] == [4, 3, 2]
+    s.merge_items([2, 3], title="b and c")
+    assert [(w.id, w.title) for w in s.plan] == [(4, "d"), (3, "b and c")]
+    assert s.item(3).thread_ids == ["T3", "T1", "T2"] and s.item(3).instruction == "keep it small"
+    assert s.item(3).drafted_prompt is None
+    with pytest.raises(ValueError, match="drafted or committed"):
+        s.merge_items([3, 4])
+
+    # Committing an item from further down moves it up, after the items committed before it.
+    s.plan.append(WorkItem(id=5, title="e", thread_ids=["T5"]))
+    s.mark_committed(5, "abc1234")
+    assert [w.id for w in s.plan] == [4, 5, 3]
+    assert s.item(5).status == "committed" and s.item(5).commit_sha == "abc1234"
+
+
+def test_github_issue_goes_to_the_pr_repo_with_labels():
+    from reviewr import github_issues
+    from reviewr.config import GitHubIssuesConfig
+
+    calls = []
+
+    class GH:
+        def query(self, name, **kw):
+            calls.append((name, kw))
+            return {"repository": {"id": "R1", "hasIssuesEnabled": True, "labels": {"nodes": [{"id": "L1", "name": "Follow-up"}]}}}
+
+        def mutate(self, name, **kw):
+            calls.append((name, kw))
+            return {"createIssue": {"issue": {"number": 42, "url": "https://github.com/o/r/issues/42"}}}
+
+    pr, _ = _fake_pr()
+    key, url = github_issues.create_issue(GH(), GitHubIssuesConfig(labels=["follow-up"]), pr, pr.threads, {"T1": "Fix it"}, {})
+    assert (key, url) == ("#42", "https://github.com/o/r/issues/42")
+    (_, target), (_, sent) = calls
+    assert target == {"owner": pr.ref.owner, "repo": pr.ref.repo}
+    assert sent["labelIds"] == ["L1"] and sent["title"].startswith(f"Follow-up from PR #{pr.ref.number}")
+    assert "[Fix it](" in sent["body"] and "@" not in sent["body"]
+
+    # Another repository: the key names it, and an unknown label is refused.
+    key, _ = github_issues.create_issue(GH(), GitHubIssuesConfig(repo="acme/tracker"), pr, pr.threads, {}, {})
+    assert key == "acme/tracker#42"
+    with pytest.raises(github_issues.GitHubIssuesError, match="no label 'nope'"):
+        github_issues.create_issue(GH(), GitHubIssuesConfig(labels=["nope"]), pr, pr.threads, {}, {})
+
+
+def test_issue_tracker_choice_follows_what_is_set_up():
+    from reviewr.config import Config, GitHubIssuesConfig, JiraConfig
+
+    jira = JiraConfig(base_url="https://x.atlassian.net", project="MOS")
+    assert Config().issue_tracker is None
+    assert Config(jira=jira).issue_tracker == "jira"  # settings from before the choice
+    both = Config(jira=jira, github_issues=GitHubIssuesConfig(), issue_tracker="github")
+    assert both.issue_tracker == "github"
+    assert Config(github_issues=GitHubIssuesConfig(), issue_tracker="jira").issue_tracker == "github"
+
+
+def test_changed_lines_are_numbered_as_in_the_base():
+    from reviewr import covmap
+
+    patch = (
+        "diff --git a/pkg/a.py b/pkg/a.py\n--- a/pkg/a.py\n+++ b/pkg/a.py\n"
+        "@@ -10,4 +10,4 @@ def f():\n     x = 1\n-    y = 2\n+    y = 3\n     z = 4\n     return x\n"
+        "@@ -30,2 +30,3 @@\n     a = 1\n+    b = 2\n     c = 3\n"
+        "diff --git a/new.py b/new.py\nnew file mode 100644\n--- /dev/null\n+++ b/new.py\n@@ -0,0 +1 @@\n+print(1)\n"
+    )
+    assert covmap.changed_lines(patch) == {"pkg/a.py": {11, 30, 31}}
+
+
+def test_tests_are_chosen_by_the_lines_they_run():
+    from reviewr import covmap
+
+    cmap = {"files": {"pkg/a.py": {"11": ["tests/test_a.py::test_y"], "30": [], "31": ["tests/test_a.py::test_c", "tests/test_b.py::test_c"]}}}
+    s = covmap.select(cmap, {"pkg/a.py": {11, 31}}, "", ["tests/test_a.py", "tests/test_b.py", "tests/test_z.py"])
+    assert s.tests == ["tests/test_a.py::test_c", "tests/test_a.py::test_y", "tests/test_b.py::test_c"]
+    # A line that only runs at import time: every related test file.
+    s = covmap.select(cmap, {"pkg/a.py": {30}}, "", ["tests/test_a.py"])
+    assert s.fallback and s.tests == ["tests/test_a.py"]
+    # A line no test runs: none, and the note says so.
+    s = covmap.select(cmap, {"pkg/a.py": {99}}, "", ["tests/test_a.py"])
+    assert s.tests == [] and s.note == "No tests currently cover the 1 line this patch touches." and s.uncovered == 1
+    # Some lines covered, some not: both said.
+    s = covmap.select(cmap, {"pkg/a.py": {11, 98, 99}}, "", ["tests/test_a.py"])
+    assert s.tests == ["tests/test_a.py::test_y"]
+    assert s.note == "1 test runs the changed lines. No tests currently cover 2 of the 3 lines this patch touches."
+
+
+def test_covmap_plugin_records_which_test_runs_which_line(tmp_path: Path):
+    import os
+    import sys
+
+    from reviewr import covmap
+
+    pytest.importorskip("coverage")
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "__init__.py").write_text("")
+    (tmp_path / "pkg" / "m.py").write_text("def f():\n    return 1\n\n\ndef g():\n    return 2\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_m.py").write_text(
+        "from pkg.m import f, g\n\n\ndef test_f():\n    assert f() == 1\n\n\ndef test_g():\n    assert g() == 2\n")
+    out = tmp_path / "map.json"
+    env = covmap.plugin_env(dict(os.environ, PYTHONPATH=str(tmp_path)), out)
+    subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "reviewr_covmap", "tests"],
+                   cwd=tmp_path, env=env, check=True, capture_output=True)
+    data = json.loads(out.read_text())
+    assert data["files"]["pkg/m.py"]["2"] == ["tests/test_m.py::test_f"]
+    assert data["files"]["pkg/m.py"]["6"] == ["tests/test_m.py::test_g"]
+    chosen = covmap.select(data, {"pkg/m.py": {6}}, "", ["tests/test_m.py"])
+    assert chosen.tests == ["tests/test_m.py::test_g"]
+
+
+def test_threads_near_each_other_share_a_work_item():
+    from reviewr.llm.planning import merge_overlapping
+    from reviewr.state import WorkItem
+
+    pr, _ = _fake_pr()
+    t = pr.threads[0]
+    near = t.model_copy(update={"id": "T2", "line": (t.line or 3) + 10})
+    far = t.model_copy(update={"id": "T3", "line": (t.line or 3) + 200})
+    other = t.model_copy(update={"id": "T4", "path": "src/b.py"})
+    pr = pr.model_copy(update={"threads": [t, near, far, other]})
+    items = [WorkItem(id=1, title="A", thread_ids=["T1"]), WorkItem(id=2, title="B", thread_ids=["T3"]),
+             WorkItem(id=3, title="C", thread_ids=["T2"]), WorkItem(id=4, title="D", thread_ids=["T4"])]
+    merged = merge_overlapping(pr, items)
+    assert [(w.id, w.title, w.thread_ids) for w in merged] == [(1, "A", ["T1", "T2"]), (2, "B", ["T3"]), (3, "D", ["T4"])]
+
+
+def test_agent_reply_splits_into_commit_line_and_notes():
+    from reviewr.agent import split_reply
+
+    assert split_reply("CHANGE: Clear the selection only after the update succeeds.\nNOTES: I couldn't run tests.") == (
+        "Clear the selection only after the update succeeds.", "I couldn't run tests.")
+    assert split_reply("**CHANGE:** Disable bulk actions while a run is pending.") == (
+        "Disable bulk actions while a run is pending.", "")
+    # No CHANGE line: whole sentences only, never cut mid-sentence.
+    long = "I fixed the bulk bug in Plan.tsx. " + "It now updates the page after each change. " * 8
+    change, notes = split_reply(long)
+    assert change.endswith(".") and len(change) <= 240 and notes == long.strip()
+
+
+def test_submit_records_the_review_and_never_reposts(tmp_path):
+    """Respond: a posted reply isn't posted again unless you change it, and the review
+    is recorded for its summary page and the Submitted reviews list."""
+    from reviewr.store import Store
+
+    pr, _ = _fake_pr()
+    tid = pr.open_threads[0].id
+    st = Store(tmp_path / "db.sqlite")
+    now = datetime.now(UTC)
+    st.update_state(pr.ref, lambda s: (
+        s.decisions.__setitem__(tid, ThreadDecision(decision="fix", reply="Done in abc1234.", resolve=True, decided_at=now)),
+        s.plan.append(WorkItem(id=1, title="Use exception()", thread_ids=[tid], status="committed", commit_sha="abc1234def")),
+    ))
+
+    class GH:
+        def mutate(self, name, **kw):
+            return {
+                "start_review": {"addPullRequestReview": {"pullRequestReview": {"id": "R1"}}},
+                "submit_review": {"submitPullRequestReview": {"pullRequestReview": {"url": "https://x/review"}}},
+            }.get(name, {})
+
+    sub = submit.build_submission(pr, st.get_state(pr.ref), None)
+    assert [r.thread_id for r in sub.replies] == [tid]
+    submit.execute(GH(), st, pr, sub, None)
+
+    s = st.get_state(pr.ref)
+    (rec,) = s.submissions
+    assert (rec.review_url, rec.replies, rec.resolved, rec.by_decision) == ("https://x/review", 1, 1, {"Fix": 1})
+    assert [c.sha for c in rec.commits] == ["abc1234def"]
+    assert s.decisions[tid].posted_reply == "Done in abc1234."
+
+    # The thread is still open (GitHub hasn't been re-fetched): nothing to post again.
+    assert submit.build_submission(pr, s, None).replies == []
+    # Changing the reply posts it again.
+    s.decisions[tid].reply = "Done in abc1234, and tested."
+    assert len(submit.build_submission(pr, s, None).replies) == 1
+
+
+def test_submitted_before_posted_replies_were_recorded():
+    pr, _ = _fake_pr()
+    tid = pr.open_threads[0].id
+    then = datetime(2026, 12, 1, tzinfo=UTC)
+    state = ReviewState(submitted_at=datetime(2026, 12, 2, tzinfo=UTC),
+                        decisions={tid: ThreadDecision(decision="reply", reply="Because.", decided_at=then)})
+    assert submit.build_submission(pr, state, None).replies == []
+
+
+def test_rounds_keep_earlier_work_out_of_the_plan():
+    """Plan: after a review is posted its committed items are history; a thread decided
+    Fix since then needs a work item of its own."""
+    from datetime import timedelta
+
+    posted = datetime(2026, 12, 10, 17, 30, tzinfo=UTC)
+    before, after = posted - timedelta(hours=1), posted + timedelta(hours=1)
+    state = ReviewState.model_validate({
+        "submitted_at": posted.isoformat(),
+        "decisions": {
+            "T1": {"decision": "fix", "reply": "Done in abc1234.", "decided_at": before.isoformat()},
+            "T2": {"decision": "fix", "reply": "", "decided_at": after.isoformat()},
+            "T3": {"decision": "reply", "reply": "Because.", "decided_at": before.isoformat()},
+        },
+        "plan": [{"id": 1, "title": "Old fix", "thread_ids": ["T1"], "status": "committed", "commit_sha": "abc1234"}],
+    })
+    # Saved before reviewr kept rounds: filled in from submitted_at, once.
+    assert state.plan[0].submitted and len(state.submissions) == 1
+    assert [c.sha for c in state.submissions[0].commits] == ["abc1234"]
+    assert state.decisions["T3"].posted_reply == "Because." and state.decisions["T2"].posted_reply is None
+    assert state.current_plan() == []
+    assert state.unplanned_fix_ids() == ["T2"]
+    again = ReviewState.model_validate_json(state.model_dump_json())
+    assert len(again.submissions) == 1
+
+    # Deciding T1 again after the review makes it this round's work too.
+    state.decisions["T1"].decided_at = after
+    assert state.unplanned_fix_ids() == ["T1", "T2"]
+
+    # The page orders this round's items only; earlier ones stay first.
+    state.plan += [WorkItem(id=2, title="a", thread_ids=["T2"]), WorkItem(id=3, title="b", thread_ids=["T1"])]
+    state.reorder_plan([3, 2])
+    assert [w.id for w in state.plan] == [1, 3, 2]
