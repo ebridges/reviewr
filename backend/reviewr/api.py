@@ -30,6 +30,7 @@ from reviewr import (
     guidance,
     jira,
     merge,
+    prereqs,
     secrets,
     submit,
     workspace,
@@ -1287,6 +1288,13 @@ def put_ai(req: ProviderRequest) -> dict:
     return get_ai()
 
 
+@app.get("/api/setup")
+def get_setup_checks() -> dict:
+    """What's still needed before a PR can be opened (git, GitHub, an AI provider), with
+    the fix for each. The PR list shows it until everything passes."""
+    return prereqs.report()
+
+
 @app.get("/api/health")
 def get_health() -> dict:
     """Used by the desktop app to know the backend is up."""
@@ -1340,29 +1348,11 @@ def put_editor(req: EditorRequest) -> dict:
     return get_config()
 
 
-def _ant_profiles() -> list[str]:
-    """Profiles saved by `ant auth login` (they're what the SDK signs in with)."""
-    creds = Path(os.environ.get("ANTHROPIC_CONFIG_DIR") or Path.home() / ".config" / "anthropic") / "credentials"
-    return sorted(p.stem for p in creds.glob("*.json")) if creds.is_dir() else []
-
-
 def _claude_status() -> dict:
     """How reviewr signs in to the Claude API, and whether that will work."""
-    method = load_config().ai.claude_auth
-    ant_installed = shutil.which("ant") is not None
-    if method == "api_key":
-        ready = secrets.has_secret(secrets.ANTHROPIC_API_KEY)
-        detail = "API key saved in the Keychain" if ready else "No API key saved"
-    elif os.environ.get("ANTHROPIC_API_KEY"):
-        ready, detail = True, "ANTHROPIC_API_KEY from your shell (it overrides the ant sign-in)"
-    elif os.environ.get("ANTHROPIC_AUTH_TOKEN"):
-        ready, detail = True, "ANTHROPIC_AUTH_TOKEN from your shell (it overrides the ant sign-in)"
-    elif profiles := _ant_profiles():
-        ready, detail = True, f"Signed in with the ant CLI ({', '.join(profiles)})"
-    else:
-        ready, detail = False, "Not signed in with the ant CLI" if ant_installed else "The ant CLI isn't installed"
-    return {"method": method, "ready": ready, "detail": detail, "ant_installed": ant_installed,
-            "ant_profiles": _ant_profiles(),
+    ready, detail = prereqs.claude_ready()
+    return {"method": load_config().ai.claude_auth, "ready": ready, "detail": detail,
+            "ant_installed": shutil.which("ant") is not None, "ant_profiles": prereqs.ant_profiles(),
             "login_running": _ant_login.get("proc") is not None and _ant_login["proc"].poll() is None}
 
 
@@ -1374,7 +1364,7 @@ def post_claude_login() -> dict:
     """Start `ant auth login`, which opens your browser to sign in. Settings polls
     /api/settings until the profile appears."""
     if not shutil.which("ant"):
-        raise HTTPException(400, "Install the ant CLI first: brew install anthropics/tap/ant")
+        raise HTTPException(400, f"Install the ant CLI first: {prereqs.ANT_INSTALL}")
     proc = _ant_login.get("proc")
     if proc is None or proc.poll() is not None:
         _ant_login["proc"] = subprocess.Popen(
@@ -1386,11 +1376,7 @@ def post_claude_login() -> dict:
 
 @app.get("/api/settings")
 def get_settings() -> dict:
-    if os.environ.get("GITHUB_TOKEN"):
-        gh_source, gh_login = "GITHUB_TOKEN", None
-    else:
-        proc = subprocess.run(["gh", "api", "user", "--jq", ".login"], capture_output=True, text=True, check=False)
-        gh_source, gh_login = ("gh CLI", proc.stdout.strip()) if proc.returncode == 0 else (None, None)
+    gh_source, gh_login = prereqs.github_signin()
 
     rl = github().last_rate_limit if gh_source else None
     cfg = load_config()
