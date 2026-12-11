@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -19,7 +18,9 @@ def _path_with(tmp_path: Path, monkeypatch, *tools: str, gh_ok: bool = True) -> 
         f = bin_ / name
         f.write_text(f"#!/bin/sh\n{body}\n")
         f.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}/bin")  # /bin for sh
+    # Only the stubs: CI runners have gh in /usr/bin (and /bin). The stubs' #!/bin/sh
+    # doesn't need PATH.
+    monkeypatch.setenv("PATH", str(bin_))
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
