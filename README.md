@@ -5,6 +5,28 @@
 
 **A desktop workflow for getting through reviews across many large pull requests.**
 
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <a href="docs/media/triage.mp4"><img src="docs/media/thumbs/triage.gif" width="260" alt="Triage demo"></a><br>
+      <b>Triage</b><br>
+      <sub>40 threads decided, one key each (38s)</sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="docs/media/plan-and-fix.mp4"><img src="docs/media/thumbs/plan-and-fix.gif" width="260" alt="Plan and Fix demo"></a><br>
+      <b>Plan and Fix</b><br>
+      <sub>31 threads become 9 commits (52s)</sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="docs/media/respond.mp4"><img src="docs/media/thumbs/respond.gif" width="260" alt="Respond demo"></a><br>
+      <b>Respond</b><br>
+      <sub>37 replies posted, 30 threads resolved (24s)</sub>
+    </td>
+  </tr>
+</table>
+
+<sub>Click a clip to watch the full video. All three use the same demo repository, with the AI waits cut.</sub>
+
 ## Why
 
 Agents write more code than people can review. PRs get bigger, and so do their
@@ -41,20 +63,6 @@ A PR moves through five steps: Overview, Triage, Plan, Fix and Respond.
    commits, posts the replies as one review, resolves the fixed and already-done
    threads, and asks the reviewers who requested changes to review again. A
    confirmation lists everything it will post.
-
-Triage on a demo PR with 40 threads (38 seconds, the AI wait cut):
-
-[![Triage demo](docs/media/triage.gif)](docs/media/triage.mp4)
-
-Plan and Fix on the same PR: 31 threads become 9 work items, and one is checked and
-committed (52 seconds, waits cut):
-
-[![Plan and Fix demo](docs/media/plan-and-fix.gif)](docs/media/plan-and-fix.mp4)
-
-Respond on a second run of the same PR: 37 drafted replies, one answered by hand, then
-11 commits pushed and 30 threads resolved in one submit (24 seconds, waits cut):
-
-[![Respond demo](docs/media/respond.gif)](docs/media/respond.mp4)
 
 Two other workflows use the same steps:
 
