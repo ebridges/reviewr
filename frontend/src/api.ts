@@ -479,6 +479,7 @@ export const api = {
   itemAlreadyDone: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/already-done`, send("POST")),
   draftAll: (r: PRRef) => call<ReviewState>(`${base(r)}/plan/draft-all`, send("POST")),
   draft: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/draft`, send("POST")),
+  applyUncommitted: (r: PRRef, id: number) => call<ReviewState>(`${base(r)}/plan/${id}/apply-uncommitted`, send("POST")),
   /** `discardEdits`: drop your uncommitted edits to the patch's files first (you chose the agent's version). */
   accept: (r: PRRef, id: number, message: string, allowConflicts = false, discardEdits = false) =>
     call<ReviewState>(`${base(r)}/plan/${id}/accept`, send("POST", { message, allow_conflicts: allowConflicts, discard_edits: discardEdits })),
