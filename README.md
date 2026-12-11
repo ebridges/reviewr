@@ -94,7 +94,7 @@ The script puts `reviewr.app` in Applications, links the `reviewr` command into
 `reviewr` needs three things. Until they're all ready, its first page shows each one
 with the command that fixes it, and turns it green once you've run it:
 
-- `git` (`xcode-select --install` if you don't have it).
+- `git`: `brew install git`
 - The GitHub CLI, signed in: `brew install gh && gh auth login`.
 - One AI provider: Claude, through the `ant` CLI
   (`brew install anthropics/tap/ant && ant auth login`) or an API key pasted in
