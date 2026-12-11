@@ -29,14 +29,18 @@
 
 ## Why
 
-Agents write more code than people can review. PRs get bigger, and so do their
-review threads. A branch that's been open a few weeks can collect a hundred comments
-from people and review bots, and many of them ask for the same thing in different
-files. Working through them one at a time means reading each thread, deciding,
-switching to the editor, fixing, testing, committing and replying, a hundred times.
+Review may be fully automated some day, but not yet. Plenty of changes, like
+payments, compliance, and anything a business has to answer for, still need a
+person who stands behind them.
 
-`reviewr` turns that into a few passes over the whole PR. You decide what to do,
-you decide if the agent does the typing, and you check its work before anything is committed.
+Most tools that automate review go after the easy part: nits, small fixes,
+changes that are hard to get wrong. The rest still lands on an engineer, one
+comment at a time.
+
+`reviewr` turns that into a few passes over the whole PR. It groups the comments
+so you can triage them in bulk. You can ask for more context, have an agent draft
+each fix or write it yourself, and check every change before it's committed and
+every reply before it's sent.
 
 ## How it saves time
 
