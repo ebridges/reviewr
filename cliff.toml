@@ -25,8 +25,13 @@ split_commits = false
 protect_breaking_commits = true
 tag_pattern = "v[0-9].*"
 sort_commits = "oldest"
+# Some fix commits are titled with the 🐛 gitmoji instead of "fix:"; treat them as fixes.
+commit_preprocessors = [
+  { pattern = '^🐛\s*(?:fix(\([^)]*\))?:\s*)?', replace = "fix${1}: " },
+]
 commit_parsers = [
   { message = "^chore\\(release\\)", skip = true },
+  { message = "^Merge pull request", skip = true },
   { message = "^feat", group = "<!-- 0 -->Features" },
   { message = "^fix", group = "<!-- 1 -->Fixes" },
   { message = "^perf", group = "<!-- 2 -->Performance" },
