@@ -93,14 +93,18 @@ depend on each other at the same time:
 3. **Node and Python, in parallel.** Read the versions the repo asks for (`.nvmrc`,
    `.node-version`, `.tool-versions`, `engines`, `.python-version`, `requires-python`)
    and find a matching install from nvm, fnm, Volta, mise, asdf, Homebrew or uv. If
-   there's none, setup installs one with nvm, fnm, mise or uv when you have them.
+   there's none, setup installs one with nvm, fnm, mise or uv when you have them. A
+   repo that doesn't use one is skipped: no `package.json` or Node version file means
+   no Node.
 4. **Dependencies and checks.** Find each lockfile on the PR branch (npm, pnpm, Yarn,
    Bun, uv, Poetry, or requirements files) and the checks its dependencies support
    (ESLint, Jest, Vitest, Ruff, Black, pytest). Anything you've already configured for
-   the repo is kept.
+   the repo is kept, except that a Python version the branch pins replaces the one an
+   earlier setup saved in the install commands.
 5. **Install, in parallel.** Install every dependency set from the branch's lockfiles.
 
-You can follow each step on the setup page; it keeps running if you leave the page.
+You can follow each step in the Workspace drawer; it keeps running if you leave the
+page. A step that fails shows its output there, and the summary names it.
 
 ## Settings and guidance
 

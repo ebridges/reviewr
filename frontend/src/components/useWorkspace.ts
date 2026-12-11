@@ -10,6 +10,12 @@ export type WorkspaceState = "loading" | "unset" | "none" | "install" | "busy" |
 /** Setup steps that install dependencies ("install:<name>"); the Dependencies rows show them. */
 export const isInstallStep = (st: SetupStep) => st.id.startsWith("install:");
 
+/** Whether a failed install step is already shown as a failed Dependencies row. The rows
+ *  are for the branch's current lockfiles, so after the branch changes a row can be
+ *  ready while the setup run's install failed: then the step itself has to be shown. */
+export const failureShownAsDependency = (st: SetupStep, envs: EnvStatus[], checkedOut: boolean) =>
+  isInstallStep(st) && checkedOut && envs.some((e) => `install:${e.name}` === st.id && e.status === "failed");
+
 /** Things in the workspace that need you: setup failed, the checkout is behind GitHub
  *  or on another branch, or an install failed. Each counts once toward the badge.
  *  Before there is a checkout, only a failed setup does: the drawer shows there's none. */
@@ -17,9 +23,8 @@ export function workspaceIssues(work: WorkStatus | undefined, envs: EnvStatus[],
   const out: string[] = [];
   if (failedSetup) {
     const failed = failedSetup.steps.filter((st) => st.status === "failed");
-    // A failed install is counted below, by its Dependencies row, once there is a checkout.
-    const counted = (st: SetupStep) => isInstallStep(st) && !!work?.path && envs.some((e) => `install:${e.name}` === st.id);
-    const first = failed.find((st) => !counted(st));
+    // A failed install with a failed Dependencies row is counted below, by that row.
+    const first = failed.find((st) => !failureShownAsDependency(st, envs, !!work?.path));
     if (first) out.push(`Setup failed: ${first.title}`);
     else if (!failed.length) out.push(`Setup failed${failedSetup.error ? `: ${failedSetup.error}` : ""}`);
   }

@@ -46,6 +46,61 @@ def _text(read: Reader, path: str) -> str:
     return data.decode(errors="replace") if data else ""
 
 
+NODE_PINS = (".nvmrc", ".node-version")
+PY_FILES = ("pyproject.toml", "setup.py", "setup.cfg", "Pipfile", "uv.lock", "poetry.lock", ".python-version", "runtime.txt")
+REQUIREMENTS = re.compile(r"requirements([-_.]?\w+)?\.txt")
+
+
+def _tool_versions_name(read: Reader, *names: str) -> bool:
+    """Whether .tool-versions (asdf, mise) lists one of these tools."""
+    for line in _text(read, ".tool-versions").splitlines():
+        parts = line.split()
+        if parts and parts[0] in names:
+            return True
+    return False
+
+
+def uses_node(files: list[str], read: Reader, envs: list[EnvConfig] = ()) -> bool:
+    """Whether the repo needs Node: it has a package.json, pins a Node version, or has a
+    configured install that provides node_modules."""
+    if any(p.endswith("node_modules") for e in envs for p in e.provides):
+        return True
+    return any(f in NODE_PINS for f in files) or _tool_versions_name(read, "nodejs", "node") or any(
+        posixpath.basename(f) == "package.json" and not _skip(f) for f in files)
+
+
+def uses_python(files: list[str], read: Reader, envs: list[EnvConfig] = ()) -> bool:
+    """Whether the repo needs a Python for its installs: it has Python project or
+    requirements files, pins a Python version, or has a configured install that provides
+    a .venv."""
+    if any(p.endswith(".venv") for e in envs for p in e.provides):
+        return True
+    return _tool_versions_name(read, "python") or any(
+        not _skip(f) and (posixpath.basename(f) in PY_FILES or REQUIREMENTS.fullmatch(posixpath.basename(f)))
+        for f in files)
+
+
+_VERSION = re.compile(r"\d+(\.\d+){0,2}")
+
+
+def with_python(env: EnvConfig, version: str) -> EnvConfig:
+    """`env` with the Python version in its install commands (`--python 3.11.15`) set to
+    `version`. Interpreter paths (`--python .venv/bin/python`) are left alone."""
+    def repin(cmds: list[list[str]] | None) -> list[list[str]] | None:
+        if cmds is None:
+            return None
+        out = []
+        for argv in cmds:
+            argv = list(argv)
+            for i in range(len(argv) - 1):
+                if argv[i] == "--python" and _VERSION.fullmatch(argv[i + 1]):
+                    argv[i + 1] = version
+            out.append(argv)
+        return out
+
+    return env.model_copy(update={"install": repin(env.install), "install_seeded": repin(env.install_seeded)})
+
+
 def detect_envs(files: list[str], read: Reader, python: str | None = None) -> tuple[list[EnvConfig], list[str]]:
     """Installs for the repo, and notes about lockfiles that were skipped."""
     present = set(files)
@@ -105,7 +160,7 @@ def detect_envs(files: list[str], read: Reader, python: str | None = None) -> tu
     req_dirs: dict[str, list[str]] = {}
     for f in files:
         name, d = posixpath.basename(f), posixpath.dirname(f)
-        if not _skip(f) and re.fullmatch(r"requirements([-_.]?\w+)?\.txt", name) and d not in py_dirs:
+        if not _skip(f) and REQUIREMENTS.fullmatch(name) and d not in py_dirs:
             req_dirs.setdefault(d, []).append(f)
     for d, reqs in sorted(req_dirs.items()):
         reqs.sort(key=lambda r: ("dev" not in r and "test" not in r, r))
