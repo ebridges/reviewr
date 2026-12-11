@@ -1083,3 +1083,21 @@ body.resizing { cursor: col-resize; user-select: none; }
 .earlier-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .earlier-list li { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .earlier-list a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+
+/* PR list: "Get started", shown until git, GitHub and an AI provider are ready.
+   Fixed columns: icon 20px · label · status · fix. */
+.get-started { margin: 16px 0 20px; display: flex; flex-direction: column; gap: 12px; }
+.get-started h2 { margin: 0 0 2px; }
+.get-started-rows { display: flex; flex-direction: column; }
+.get-started-row {
+  display: grid; grid-template-columns: 20px 64px minmax(160px, 1fr) auto; align-items: center; gap: 8px 12px;
+  min-height: 52px; padding: 8px 0; border-top: 1px solid var(--border);
+}
+.get-started-icon { display: inline-flex; color: var(--fg-muted); }
+.get-started-status .status { white-space: normal; font-size: 13px; }
+.get-started-fix { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+.get-started-row.ok .get-started-label { color: var(--fg-muted); font-weight: 500; }
+@media (max-width: 900px) {
+  .get-started-row { grid-template-columns: 20px 64px minmax(0, 1fr); }
+  .get-started-fix { grid-column: 3; justify-content: flex-start; }
+}

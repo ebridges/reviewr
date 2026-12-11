@@ -82,18 +82,41 @@ detail.
 
 ## Install
 
+On an Apple Silicon Mac, in Terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ebridges/reviewr/main/scripts/install.sh | sh
+```
+
+The script puts `reviewr.app` in Applications, links the `reviewr` command into
+`~/.local/bin`, lists anything still missing and opens the app. Run it again to update.
+
+`reviewr` needs three things. Until they're all ready, its first page shows each one
+with the command that fixes it, and turns it green once you've run it:
+
+- `git` (`xcode-select --install` if you don't have it).
+- The GitHub CLI, signed in: `brew install gh && gh auth login`.
+- One AI provider: Claude, through the `ant` CLI
+  (`brew install anthropics/tap/ant && ant auth login`) or an API key pasted in
+  Settings; or the Codex CLI after `codex login`.
+
+`reviewr doctor` runs the same checks in a terminal.
+
+Then run `reviewr` in a checkout and it opens on the PR for that branch, or pick one
+from the list. `reviewr open owner/repo#123` opens a specific one. The first time you
+open a PR from a repository, `reviewr` finds or clones it and installs its dependencies.
+
+<details>
+<summary>Install from the .dmg instead</summary>
+
 Download the `.dmg` from the latest [release](https://github.com/ebridges/reviewr/releases)
-and drag `reviewr` into Applications. It's built for Apple Silicon Macs and isn't
-signed, so clear the download quarantine once:
+and drag `reviewr` into Applications. The app isn't signed with an Apple Developer ID,
+so macOS blocks the first open of a file downloaded in a browser. Clear the quarantine
+once:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/reviewr.app
 ```
-
-`reviewr` needs `git` and the `gh` CLI logged in. On the first start, sign in to
-Claude under Settings (or use your `codex login`), then open a pull request. The
-first time you open a PR from a repository, `reviewr` finds or clones it and installs
-its dependencies.
 
 To open the app from a terminal, link the `reviewr` command:
 
@@ -101,11 +124,10 @@ To open the app from a terminal, link the `reviewr` command:
 ln -s /Applications/reviewr.app/Contents/Resources/bin/reviewr ~/.local/bin/reviewr
 ```
 
-Run `reviewr` in a checkout and it opens on the PR for that branch. `reviewr open
-owner/repo#123` opens a specific one.
-
 The same files are in GitHub Packages as `ghcr.io/ebridges/reviewr:<version>`, for
 [oras](https://oras.land): `oras pull ghcr.io/ebridges/reviewr:latest`.
+
+</details>
 
 ## Known limits
 

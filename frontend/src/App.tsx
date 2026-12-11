@@ -19,7 +19,7 @@ export default function App() {
     return (
       <div className="app">
         <Header route={route} />
-        {route.page === "settings" ? <Settings /> : <PRList />}
+        {route.page === "settings" ? <Settings section={route.arg} /> : <PRList />}
       </div>
     );
   }

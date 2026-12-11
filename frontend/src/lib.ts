@@ -22,7 +22,7 @@ export const GROUP_LABEL: Record<Decision, string> = {
   no_action: "No action needed",
 };
 
-// Routing: #/  #/settings  #/pr/owner/repo/123/triage[/<item>]  #/pr/owner/repo/123/merge[/resolve/<id>]
+// Routing: #/  #/settings[/<section>]  #/pr/owner/repo/123/triage[/<item>]  #/pr/owner/repo/123/merge[/resolve/<id>]
 export interface Route {
   page: "prs" | "settings" | "overview" | "triage" | "plan" | "fix" | "respond" | "merge" | "ci";
   ref?: PRRef;
@@ -31,7 +31,7 @@ export interface Route {
 
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-  if (parts[0] === "settings") return { page: "settings" };
+  if (parts[0] === "settings") return { page: "settings", arg: parts[1] };
   if (parts[0] === "pr" && parts.length >= 4) {
     const ref = { owner: parts[1], repo: parts[2], number: Number(parts[3]) };
     const page = (parts[4] ?? "overview") as Route["page"];

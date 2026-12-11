@@ -4,6 +4,7 @@
     reviewr open [FOLDER | PR]    open the app on the PR for the folder's branch (default: .)
     reviewr serve                 start the API on 127.0.0.1:8765
     reviewr fetch <PR URL>        fetch a PR into the cache and print a summary
+    reviewr doctor                check git, the GitHub sign-in and the AI provider
 """
 
 from __future__ import annotations
@@ -29,7 +30,13 @@ def main() -> None:
     serve.add_argument("--reload", action="store_true")
     fetch = sub.add_parser("fetch")
     fetch.add_argument("pr", help="PR URL or owner/repo#N")
+    sub.add_parser("doctor", help="check git, the GitHub sign-in and the AI provider, and say how to fix each")
     args = parser.parse_args()
+
+    if args.cmd == "doctor":
+        from reviewr import prereqs
+
+        sys.exit(prereqs.doctor())
 
     if args.cmd in (None, "open"):
         logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")

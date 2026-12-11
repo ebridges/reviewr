@@ -41,7 +41,7 @@ const SECTIONS = [
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
 
-export function Settings() {
+export function Settings({ section }: { section?: string } = {}) {
   const qc = useQueryClient();
   const s = useQuery({
     queryKey: ["settings"],
@@ -51,6 +51,11 @@ export function Settings() {
   });
   const ai = useQuery({ queryKey: ["ai"], queryFn: api.ai });
   const d = s.data;
+  // #/settings/<section> (from the PR list's "Get started" card) opens on that section.
+  const loaded = !!d;
+  useEffect(() => {
+    if (loaded && section) document.getElementById(section)?.scrollIntoView({ block: "start" });
+  }, [loaded, section]);
 
   // Fields are kept in a draft and saved together. Choices (which AI, which editor)
   // apply at once.

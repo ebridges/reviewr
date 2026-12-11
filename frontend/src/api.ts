@@ -431,6 +431,22 @@ const send = (method: string, body?: unknown): RequestInit => ({
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 
+export interface PrereqCheck {
+  id: "git" | "github" | "ai";
+  label: string;
+  ok: boolean;
+  detail: string;
+  /** A command that fixes it. */
+  fix: string | null;
+  /** The Settings section that fixes it. */
+  settings: string | null;
+}
+
+export interface Prereqs {
+  ready: boolean;
+  checks: PrereqCheck[];
+}
+
 export const api = {
   prs: (which: "mine" | "review") => call<PRSummary[]>(`/api/prs?which=${which}`),
   submitted: () => call<SubmittedPR[]>("/api/submitted"),
@@ -508,6 +524,8 @@ export const api = {
   setSecret: (name: SecretName, value: string) => call<Settings>(`/api/settings/secrets/${name}`, send("PUT", { value })),
   deleteSecret: (name: SecretName) => call<Settings>(`/api/settings/secrets/${name}`, send("DELETE")),
   claudeLogin: () => call<Settings["claude"]>("/api/settings/claude/login", send("POST")),
+  /** What's still needed before a PR can be opened: git, GitHub and an AI provider. */
+  prereqs: () => call<Prereqs>("/api/setup"),
   setup: (r: PRRef) => call<SetupView>(`${base(r)}/setup`),
   startSetup: (r: PRRef) => call<SetupView>(`${base(r)}/setup`, send("POST")),
   mergeRemote: (r: PRRef) => call<RemoteStatus>(`${base(r)}/merge/remote`),

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, parsePrRef, type PRSummary, type SubmittedPR } from "../api";
+import { GetStarted, useSetupChecks } from "../components/GetStarted";
 import { plural, prHref } from "../lib";
 
 const REVIEW_LABEL: Record<string, string> = {
@@ -20,7 +21,10 @@ function ago(iso: string): string {
 export function PRList() {
   const [which, setWhich] = useState<"mine" | "review" | "submitted">("mine");
   const [url, setUrl] = useState("");
-  const github = which !== "submitted" ? which : null;
+  const setup = useSetupChecks();
+  // Without a GitHub sign-in the lists can only fail; "Get started" says what to do instead.
+  const signedIn = setup.data?.checks.find((c) => c.id === "github")?.ok ?? true;
+  const github = which !== "submitted" && signedIn ? which : null;
   const prs = useQuery({ queryKey: ["prs", github], queryFn: () => api.prs(github!), staleTime: 30_000, enabled: !!github });
 
   const openUrl = () => {
@@ -44,6 +48,10 @@ export function PRList() {
         />
         <button className="btn" onClick={openUrl} disabled={!parsePrRef(url)}>Open</button>
       </div>
+
+      {setup.data && !setup.data.ready && (
+        <GetStarted data={setup.data} checking={setup.isFetching} onCheck={() => setup.refetch()} />
+      )}
 
       <div role="tablist" className="tabs">
         <button role="tab" aria-selected={which === "mine"} className={which === "mine" ? "on" : ""} onClick={() => setWhich("mine")}>
