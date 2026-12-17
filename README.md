@@ -1,7 +1,7 @@
 
 ![](docs/media/banner.png)
 
-# `reviewr` -- HITL for reviewing pull requests
+## HITL for reviewing pull requests
 
 **A desktop workflow for getting through reviews across many large pull requests.**
 
